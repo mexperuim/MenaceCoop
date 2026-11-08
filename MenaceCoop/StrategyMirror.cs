@@ -29,7 +29,7 @@ internal static class StrategyMirror
     // UIManager.OpenScreen takes). Squads = ArmoryUIScreen,
     // O.C.I. = ShipUpgradesUIScreen.
     private static readonly string[] MirroredScreens =
-        { "BlackMarketUIScreen", "HiringUIScreen", "ArmoryUIScreen", "ShipUpgradesUIScreen" };
+        { "BlackMarketUIScreen", "HiringUIScreen", "ArmoryUIScreen", "ShipUpgradesUIScreen", "WorkshopUIScreen" };
 
     // Screens the guest may also open BY ITSELF while the host isn't in a
     // mirrored screen. Squads and O.C.I. are pure inspection of shared state,
@@ -65,6 +65,7 @@ internal static class StrategyMirror
             case "HiringUIScreen": return "hiring";
             case "ArmoryUIScreen": return "squads";
             case "ShipUpgradesUIScreen": return "O.C.I.";
+            case "WorkshopUIScreen": return "workshop";
             default: return "strategy";
         }
     }
@@ -256,6 +257,7 @@ internal static class StrategyMirror
                 if (s.TryCast<Menace.UI.Strategy.BlackMarketUIScreen>() != null) return "BlackMarketUIScreen";
                 if (s.TryCast<Menace.UI.Strategy.HiringUIScreen>() != null) return "HiringUIScreen";
                 if (s.TryCast<Menace.UI.Strategy.ShipUpgradesUIScreen>() != null) return "ShipUpgradesUIScreen";
+                if (s.TryCast<Menace.UI.Strategy.WorkshopUIScreen>() != null) return "WorkshopUIScreen";
                 if (s.TryCast<Menace.UI.Strategy.ArmoryUIScreen>() != null) return "ArmoryUIScreen";
             }
         }
@@ -274,6 +276,7 @@ internal static class StrategyMirror
             {
                 var bm = open[i]?.TryCast<Menace.UI.Strategy.BlackMarketUIScreen>();
                 if (bm != null) bm.m_TradeButton?.SetInteractable(false);
+                open[i]?.TryCast<Menace.UI.Strategy.WorkshopUIScreen>()?.m_AssembleButton?.SetInteractable(false);
             }
         }
         catch { }
@@ -652,6 +655,7 @@ internal static class StrategyMirror
                 if (name == "HiringUIScreen" && s.TryCast<Menace.UI.Strategy.HiringUIScreen>() != null) return s;
                 if (name == "ArmoryUIScreen" && s.TryCast<Menace.UI.Strategy.ArmoryUIScreen>() != null) return s;
                 if (name == "ShipUpgradesUIScreen" && s.TryCast<Menace.UI.Strategy.ShipUpgradesUIScreen>() != null) return s;
+                if (name == "WorkshopUIScreen" && s.TryCast<Menace.UI.Strategy.WorkshopUIScreen>() != null) return s;
             }
         }
         catch { }
@@ -676,7 +680,11 @@ internal static class StrategyMirror
                 var hire = open[i]?.TryCast<Menace.UI.Strategy.HiringUIScreen>();
                 if (hire != null) { hire.UpdateWindow(); continue; }
                 var ship = open[i]?.TryCast<Menace.UI.Strategy.ShipUpgradesUIScreen>();
-                if (ship != null) { try { ship.UpdateShipStats(); } catch { } }
+                if (ship != null) { try { ship.UpdateShipStats(); } catch { } continue; }
+                // Crafting moves materials/products through OwnedItems (live-mirrored);
+                // the guest watches, the host assembles.
+                var ws = open[i]?.TryCast<Menace.UI.Strategy.WorkshopUIScreen>();
+                if (ws != null) { ws.UpdateWindow(); ws.m_AssembleButton?.SetInteractable(false); }
             }
         }
         catch { }

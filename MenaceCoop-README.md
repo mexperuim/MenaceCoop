@@ -1,9 +1,21 @@
-﻿# MenaceCoop v5.3.0 (MelonLoader)
+﻿# MenaceCoop v5.3.1 (MelonLoader)
 
-Co-op for 2 to 4 players in MENACE (requires game v0.7.17 or later). One player hosts,
+Co-op for 2 to 4 players in MENACE (requires game v0.7.18 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.3.1
+Requires MENACE v0.7.18. Everyone in the session must update.
+- Fixed: co-op on game v0.7.18. If you use MenaceIntroSkip, update it to 2.5.1 (2.5.0
+  stops saves loading from the title screen on v0.7.18).
+- Fixed: a joining player could be thrown out at mission start, or enter with no bottom
+  panel, over a slow connection. Mission start now waits for every player to load.
+- Fixed: perk counterattacks now play on every player's screen.
+- Fixed: errors on a joining player's result screen after a battle.
+- Fixed: in a new campaign, the host's starting squad leaders now reach every player.
+- Added: STOP WAITING FOR PLAYERS (host), for a player whose game never finishes loading.
+- Added: the workshop is shared like the black market: everyone sees it, the host assembles.
 
 ## What's new in v5.3.0
 Requires MENACE v0.7.17. Everyone in the session must update.
@@ -131,12 +143,13 @@ save automatically.
   next player**. Keep clicking to cycle through the players. Everyone else sees the
   choice live. A player left with no squad is shown as SPECTATOR. The split is fixed
   when the battle starts.
-- **Only the host plans the mission.** Squad sizes, loadouts and deployment are set on
-  the host's planning screen; everyone else sees those changes live but cannot make
-  them. Tell the host what you want in your squads.
+- **Squad size is the host's.** Adding or removing soldiers in a squad happens on the
+  host's planning screen, and everyone sees it live. During planning you can still
+  **change your own squads' loadouts** and **deploy them where you like**.
 - **HOST / GUEST labels** above units show whose is whose (toggle in the co-op panel).
 - **Your partner's cursor** shows on your screen; their planned move line can be shown
-  too. Each can be turned off in the `[MenaceCoop_UI]` section.
+  too. Each can be turned off in the `[MenaceCoop]` section
+  (`ShowPartnerCursor`, `ShowPartnerLine`).
 
 ### Taking turns
 - One player acts at a time; when you have nothing left to move, your partner gets the

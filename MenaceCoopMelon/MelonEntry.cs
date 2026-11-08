@@ -43,7 +43,7 @@ public class Plugin : MelonMod
     // than restarted, so a version number never means two different things. The
     // BepInEx build stays frozen at 3.14.0 as the last of its line. v5 is
     // reserved for more than two players (user, 2026-09-27).
-    public const string PluginVersion = "5.3.0";   // v5: 2-4 players (user 2026-10-04: release as v5)
+    public const string PluginVersion = "5.3.1";   // v5: 2-4 players (user 2026-10-04: release as v5)
 
     internal static LogShim Logger;
 
@@ -282,7 +282,7 @@ public class Plugin : MelonMod
             typeof(EquipmentPatches), typeof(PrepPortraits), typeof(DeploySyncPatches),
             typeof(SpawnPatches),
             typeof(AiPatches),
-            typeof(StrategyMirrorPatches),
+            typeof(StrategyMirrorPatches), typeof(InitialLeadersPatches),
             typeof(TurnControlPatches),
             typeof(UiAutopilotPatches),
             typeof(MapgenPatches),

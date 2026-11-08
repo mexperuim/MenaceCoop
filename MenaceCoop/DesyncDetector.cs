@@ -1379,6 +1379,10 @@ internal static class DesyncDetector
 
     internal static void Tick()
     {
+        // The battle is over once its result screen is up; a guest's battle stays
+        // loaded behind it, and correcting units there teleports them on a
+        // finished map (engine IndexOutOfRange in GetTargetPosOnTile).
+        if (SessionSync.ResultScreenOpen) { _pendingSnapshot = null; return; }
         VerifyPendingMoves();
 
         // A PAUSE MUST NOT SURVIVE LOSING THE PARTNER, AND MUST SAY SO.
@@ -1568,6 +1572,7 @@ internal static class DesyncDetector
             }
             return;
         }
+        if (SessionSync.ResultScreenOpen) return;   // battle over: nothing to correct (see Tick)
         var tm = TacticalManager.Get();
         var map = tm?.GetMap();
         if (map == null) return;

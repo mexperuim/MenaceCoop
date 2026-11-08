@@ -243,11 +243,13 @@ internal static class SessionSync
     // (loot/XP decisions final), push the fresh state to the guest so drift
     // never depends on someone remembering the sync button.
     private static float _autoSyncAt = -1f;
+    private static bool _autoSyncForce;   // skip the stateful-screen wait (guest is stuck until it lands)
 
-    internal static void ScheduleAutoSync(float delay, string reason)
+    internal static void ScheduleAutoSync(float delay, string reason, bool force = false)
     {
         if (CoopNet.Mode != CoopMode.Host || !CoopNet.Connected) return;
         _autoSyncAt = Time.realtimeSinceStartup + delay;
+        _autoSyncForce |= force;
         Plugin.Logger.LogInfo($"[SESSION] Auto-sync scheduled ({reason})");
     }
 
@@ -261,10 +263,11 @@ internal static class SessionSync
         // is inside a stateful strategy screen (browsing armory/workshop/market
         // etc.). It runs once the host is back on a navigation screen (system
         // map / mission select), which is exactly when a view reset is invisible.
-        if (StrategyMirror.HostInStatefulScreen()) { _autoSyncAt = now + 2f; return; }
+        if (!_autoSyncForce && StrategyMirror.HostInStatefulScreen()) { _autoSyncAt = now + 2f; return; }
         if (StrategyState.Get() != null && TacticalManager.Get() == null)
         {
             _autoSyncAt = -1f;
+            _autoSyncForce = false;
             Plugin.Logger.LogInfo("[SESSION] Auto-syncing partner (post-battle)");
             StartSync();
         }

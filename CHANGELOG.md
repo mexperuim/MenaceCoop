@@ -10,12 +10,21 @@ Newest first. Dates are development dates.
 
 ---
 
-## v5.3.1 - unreleased - mission start over real connections
+## v5.3.1 - 2026-11-08 - game v0.7.18, mission start over real connections
 
-Requires MENACE v0.7.17. Everyone in the session must update.
+Requires MENACE v0.7.18. Everyone in the session must update.
 
 ### Fixed
 
+- Built and checked against game v0.7.18. MenaceIntroSkip users need IntroSkip 2.5.1:
+  2.5.0 stops saves loading from the title screen on v0.7.18.
+- A joining player's game could log "Could not determine target pos" errors on the
+  result screen: co-op kept correcting unit positions in the finished battle. It now
+  stops once the result screen is up.
+- New campaign: the starting squad leaders the host picked never reached the other
+  players, who were left on their own "Pick 4 initial squad leaders" window. The
+  host's picks are now sent to everyone when the host confirms; the other players'
+  window no longer accepts picks.
 - A joining player could be thrown out of the game when a mission started, or enter
   it with no bottom panel (no squad buttons, no END TURN), over a real internet
   connection. Their game started the mission before the host's battle save had
@@ -30,6 +39,9 @@ Requires MENACE v0.7.17. Everyone in the session must update.
 
 ### Added
 
+- The workshop is now shared like the black market and hiring: when the host opens
+  it, every player sees it, and only the host can assemble. Materials used and items
+  made reach everyone as they happen.
 - **STOP WAITING FOR PLAYERS** in the co-op panel (host): appears only while the host
   is waiting for players to load, for a player whose game will never finish.
 - Each player's log now records the vehicle loadouts at battle start, to help with
@@ -37,8 +49,8 @@ Requires MENACE v0.7.17. Everyone in the session must update.
 
 ### Changed
 
-- The planning screen note: only the host plans the mission (squad sizes, loadouts,
-  deployment); everyone else sees those changes live. Now stated in the readme.
+- The readme now says that squad size is the host's (players still set their own
+  squads' loadouts and deployment), which a player had reported as a bug.
 - Developer documentation and portable test tools are in the repository
   (`DeveloperDocs/`, `tools/`), including a simulated slow connection for testing on
   one PC (dev builds only).
