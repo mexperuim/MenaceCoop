@@ -1219,6 +1219,103 @@ internal static class Replication
     // Units that refuse the done flag: logged once each, then left alone rather
     // than retried every second (441 futile settles in a single mission).
     private static readonly System.Collections.Generic.HashSet<System.IntPtr> _futileSettles = new();
+    // THE OWNER'S RALLY TURN END MUST RUN AS ITS OWN ACT (Nexus "Panic", r174
+    // 19:55:42). The settle loop can run while a partner's message is being
+    // applied; SkipTurn then ran under ApplyingRemote, where SkipReplayedMorale
+    // drops the engine's morale recovery -- the guest's broken Carda stayed
+    // Fleeing at morale 0 for the whole round (a player saw it panicked for many
+    // turns). The owner decides its own unit's morale and relays the result
+    // (mstate), so its engine must run the recovery for real.
+    // Set while this machine ends its OWN panicked unit's turn from the settle
+    // loop: SkipReplayedMorale lets that unit's recovery through.
+    internal static IntPtr OwnerRecoveryFor;
+
+    private static bool LockBlocksOwnAct()
+    {
+        bool prev = ApplyingRemote;
+        ApplyingRemote = false;
+        try { return ActionBlockedByLock(); }
+        catch { return false; }
+        finally { ApplyingRemote = prev; }
+    }
+
+    private static void OwnerRallySkip(Actor a)
+    {
+        bool prev = ApplyingRemote;
+        ApplyingRemote = false;
+        try { a.SkipTurn(); }
+        finally { ApplyingRemote = prev; }
+    }
+
+    // THE PANICKED SQUAD RUNS (Nexus "Panic"). In vanilla a broken player squad
+    // goes to the fleeing faction, whose AI walks it away from the enemy (the
+    // FleeFromOpponents criterion), and it recovers at that turn's end. Co-op
+    // ends that turn on the owner at once (the host's AI must never drive a
+    // player's unit, #97), so the squad stood still. The owner makes one step
+    // away from the nearest enemy first -- an ordinary move, relayed like any of
+    // its moves -- then recovers. Only when a move may be made right now: never
+    // waited for, so a held action can never hold the turn (it just stays put).
+    private static readonly System.Collections.Generic.HashSet<(IntPtr, int)> _fleeSteps = new();
+    private static bool FleeStepPending(Actor a, TacticalManager tm, int rnd)
+    {
+        var key = (a.Pointer, rnd);
+        if (_fleeSteps.Contains(key))
+        {
+            try { return a.IsMoving(); } catch { return false; }
+        }
+        _fleeSteps.Add(key);
+        string n = DesyncDetector.TemplateNameOf(a);
+        bool prev = ApplyingRemote;
+        ApplyingRemote = false;
+        try
+        {
+            if (!CoopNet.Connected || !ShouldBroadcastOrder() || ActionBlockedByLock() || AiFireInFlight())
+            {
+                Plugin.Logger.LogInfo($"[FLEE] '{n}' panicked -- no flee step (a move cannot be made right now)");
+                return false;
+            }
+            var at = a.GetLastTile()?.GetTilePos();
+            if (at == null) return false;
+            int ax = at.Value.x, ay = at.Value.y;
+            Actor enemy = null; int best = int.MaxValue;
+            foreach (var e in DesyncDetector.AllActors(tm))
+            {
+                try
+                {
+                    if (e == null || e.IsDying() || Ownership.IsKnownPlayerUnit(e) || e.IsAlliedWithPlayer()) continue;
+                    var ep = e.GetLastTile()?.GetTilePos();
+                    if (ep == null) continue;
+                    int d = System.Math.Abs(ep.Value.x - ax) + System.Math.Abs(ep.Value.y - ay);
+                    if (d < best) { best = d; enemy = e; }
+                }
+                catch { }
+            }
+            int dx = 1, dy = 0;
+            if (enemy != null)
+            {
+                var ep = enemy.GetLastTile().GetTilePos();
+                dx = System.Math.Sign(ax - ep.x); dy = System.Math.Sign(ay - ep.y);
+                if (dx == 0 && dy == 0) dx = 1;
+            }
+            for (int dist = 4; dist >= 1; dist--)
+            {
+                var t = GetTile(ax + dx * dist, ay + dy * dist);
+                if (t == null) continue;
+                try { if (t.GetActor() != null) continue; } catch { continue; }
+                var act = MovementAction.Default;
+                if (a.MoveTo(t, ref act, MovementFlags.None))
+                {
+                    Plugin.Logger.LogInfo($"[FLEE] '{n}' panicked -- runs from ({ax},{ay}) to ({ax + dx * dist},{ay + dy * dist}), away from '{(enemy != null ? DesyncDetector.TemplateNameOf(enemy) : "nobody")}'");
+                    return true;
+                }
+            }
+            Plugin.Logger.LogInfo($"[FLEE] '{n}' panicked -- no tile to run to from ({ax},{ay})");
+            return false;
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[FLEE] flee step failed: {e.GetType().Name}"); return false; }
+        finally { ApplyingRemote = prev; }
+    }
+
     // #97: fleeing player units whose turn the owner ended through the engine, per round.
     private static readonly System.Collections.Generic.HashSet<(System.IntPtr, int)> _rallyTurnEnds = new();
 
@@ -1492,11 +1589,21 @@ internal static class Replication
                             try { fleeing = a.GetMoraleState() == MoraleState.Fleeing; } catch { }
                             int rnd = -1;
                             try { rnd = tm.GetRound(); } catch { }
-                            if (fleeing && Ownership.IsLocal(a) && _rallyTurnEnds.Add((a.Pointer, rnd)))
+                            if (fleeing && Ownership.IsLocal(a) && !_rallyTurnEnds.Contains((a.Pointer, rnd)))
                             {
+                                // A SKIP IS REFUSED WHILE THE PARTNER HOLDS THE ACTION
+                                // LOCK (HoldSkipWhenBlocked), and the fallback below
+                                // ends the turn without the engine's recovery (r176
+                                // 20:08:04: Carda panicked a whole round). Wait for
+                                // the lock -- the partners wait on our skip anyway.
+                                if (LockBlocksOwnAct()) continue;
+                                // Vanilla runs the panicked squad away first (its
+                                // fleeing faction's AI); the owner makes that step.
+                                if (FleeStepPending(a, tm, rnd)) continue;
+                                _rallyTurnEnds.Add((a.Pointer, rnd));
                                 try
                                 {
-                                    a.SkipTurn();
+                                    OwnerRallySkip(a);
                                     Plugin.Logger.LogInfo($"[TURN] '{DesyncDetector.TemplateNameOf(a)}' is fleeing in faction {here} -- ended its turn through the engine (morale recovery); now faction {a.GetFactionID()}, morale {a.GetMorale():F0}, {a.GetMoraleState()}");
                                     if (a.IsTurnDone()) continue;
                                 }
@@ -1529,7 +1636,7 @@ internal static class Replication
                             {
                                 try
                                 {
-                                    a.SkipTurn();
+                                    OwnerRallySkip(a);
                                     if (a.IsTurnDone()) _rallyTurnEnds.Add((a.Pointer, rnd));
                                     Plugin.Logger.LogInfo($"[TURN] '{DesyncDetector.TemplateNameOf(a)}' reads fleeing in the player faction -- nobody can command it; ended its turn through the engine (done={a.IsTurnDone()}); now faction {a.GetFactionID()}, morale {a.GetMorale():F0}, {a.GetMoraleState()}");
                                 }
@@ -1540,9 +1647,19 @@ internal static class Replication
 
                     if (!incapacitated) continue;
 
+                    // THE OWNER'S PANICKED UNIT RECOVERS IN THIS TURN END (Nexus
+                    // "Panic", r175 20:03:29). SkipTurn does not end the turn of a
+                    // unit in the fleeing faction, so its turn really ends here --
+                    // under ApplyingRemote, where the engine's morale recovery was
+                    // dropped as a partner's: the unit stayed panicked all round.
+                    bool ownRecovery = false;
+                    try { ownRecovery = Ownership.Active && Ownership.IsKnownPlayerUnit(a) && Ownership.IsLocal(a) && a.GetMoraleState() == MoraleState.Fleeing; } catch { }
+                    if (ownRecovery) OwnerRecoveryFor = a.Pointer;
                     ApplyingRemote = true;              // a statement of fact, not an order
                     try { a.SetTurnDone(true); a.MarkAsHasActed(); }
-                    finally { ApplyingRemote = false; }
+                    finally { ApplyingRemote = false; OwnerRecoveryFor = IntPtr.Zero; }
+                    if (ownRecovery)
+                        try { Plugin.Logger.LogInfo($"[TURN] '{DesyncDetector.TemplateNameOf(a)}' panicked: its turn end ran the recovery here -- now faction {a.GetFactionID()}, morale {a.GetMorale():F0}, {a.GetMoraleState()}"); } catch { }
 
                     // Did it actually take? 441 settles in one mission means the
                     // flag was not sticking and we were retrying every second --

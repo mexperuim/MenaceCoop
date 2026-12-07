@@ -1,0 +1,445 @@
+﻿using System;
+using System.Collections.Generic;
+using Il2CppMenace.Tactical;
+using UnityEngine;
+using Menace = Il2CppMenace;
+
+namespace MenaceCoop;
+
+// TARGETED HARNESS TESTS THAT SPAWN THEIR OWN TRIGGER (user 2026-12-06: "for the
+// more specialized tests, spawn it arbitrarily like other mods do"). Each one
+// stages the exact situation a player report needs, next to the unit under test,
+// through the synced debug commands (spawn / grantskill: the host executes and
+// every machine does the same), then lets the battle play it out. One-shot each.
+//
+//   acid     -- an acid-spitting alien beside a CLIENT's infantry (#85): host log
+//               "[EFX] '...acid...' added ... -> partner", client "(partner's)".
+//   fire     -- a flamethrower team beside a CLIENT's vehicle (#84 fires/defects).
+//   perkfire -- counter + Overtime perks on every player squad and an enemy beside
+//               each (#90): PERKPROBE "reaction ... RAN" on every log.
+//   mgburst  -- (with mbt) the CLIENT's tank uses its twin-MG area suppression on a
+//               spawned enemy (#90 "Griffin Dynamics" burst): the host replays it.
+//   rally    -- (with gpanic) the host's Pike gets a rally skill and uses it on the
+//               panicked client squad (#101 c): "[RALLY]" on the host, AP on the owner.
+//   bunker   -- the host spawns a bunker beside a CLIENT squad, the client walks in,
+//               the host destroys it (#82): same squad fate on both logs (r185).
+//   moddmg   -- (with mbt) the CLIENT adds a vehicle defect to a tank inside its own
+//               action (#84): host "[EFX] 'damage_effect...' (partner's)" (r188).
+internal static class SpawnScenarios
+{
+    private static readonly HashSet<string> _done = new();
+    private static bool _entitiesLoaded;
+
+    private static void EnsureEntityTemplatesLoaded()
+    {
+        if (_entitiesLoaded) return;
+        _entitiesLoaded = true;
+        try
+        {
+            var type = Il2CppInterop.Runtime.Il2CppType.Of<EntityTemplate>();
+            string folder = Menace.Tools.DataTemplateLoader.GetBaseFolder(type);
+            var loaded = Resources.LoadAll(folder ?? "", type);
+            Plugin.Logger.LogInfo($"[DEBUG] loaded {loaded?.Length ?? 0} entity template(s) from Resources '{folder}'");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] entity template load threw {e.GetType().Name}"); }
+    }
+
+    private static List<string> Names<T>(Func<string, bool> want) where T : UnityEngine.Object
+    {
+        var r = new List<string>();
+        try
+        {
+            var all = Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<T>());
+            for (int i = 0; i < all.Length; i++)
+            {
+                string n = all[i]?.name;
+                if (!string.IsNullOrEmpty(n) && want(n) && !r.Contains(n)) r.Add(n);
+            }
+        }
+        catch { }
+        r.Sort(StringComparer.Ordinal);
+        return r;
+    }
+
+    private static Vector2Int? Pos(Actor a)
+    {
+        try { var p = a?.GetLastTile()?.GetTilePos(); return p == null ? null : new Vector2Int(p.Value.x, p.Value.y); }
+        catch { return null; }
+    }
+
+    private static Tile FreeTileNear(int x, int y, int min, int max)
+    {
+        for (int d = min; d <= max; d++)
+            for (int dx = -d; dx <= d; dx++)
+                for (int dy = -d; dy <= d; dy++)
+                {
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != d) continue;
+                    var t = Replication.GetTileAt(x + dx, y + dy);
+                    try { if (t != null && t.IsEmpty()) return t; } catch { }
+                }
+        return null;
+    }
+
+    private static bool SpawnNear(Actor who, string template, int min, int max, string tag)
+    {
+        var p = Pos(who);
+        if (p == null) return false;
+        var t = FreeTileNear(p.Value.x, p.Value.y, min, max);
+        if (t == null) { Plugin.Logger.LogWarning($"[DEBUG] scenario {tag}: no free tile near '{DesyncDetector.TemplateNameOf(who)}'"); return false; }
+        var tp = t.GetTilePos();
+        Plugin.Logger.LogInfo($"[DEBUG] scenario {tag}: spawning '{template}' at ({tp.x},{tp.y}) beside '{DesyncDetector.TemplateNameOf(who)}' ({p.Value.x},{p.Value.y})");
+        DebugSync.Request($"spawn|{template}|{tp.x}|{tp.y}");
+        return true;
+    }
+
+    private static IEnumerable<Actor> PlayerUnits(TacticalManager tm, bool? local, bool vehicles)
+    {
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            if (a == null) continue;
+            bool ok = false;
+            try
+            {
+                ok = !a.IsDying() && Ownership.IsKnownPlayerUnit(a) && !ContainerSync.IsContained(a)
+                     && (local == null || Ownership.IsLocal(a) == local.Value)
+                     && (DesyncDetector.TemplateNameOf(a).Contains("vehicle") == vehicles);
+            }
+            catch { }
+            if (ok) yield return a;
+        }
+    }
+
+    private static Actor First(IEnumerable<Actor> e) { foreach (var a in e) return a; return null; }
+
+    private static bool PlayerPhase(TacticalManager tm)
+    {
+        try { return tm.GetActiveFactionID() == tm.GetPlayerFaction().GetIndex() && !Replication.SyncPauseActive; }
+        catch { return false; }
+    }
+
+    internal static void Tick(TacticalManager tm)
+    {
+        if (tm == null || !CoopNet.Connected || !Ownership.Active) return;
+        int r;
+        try { r = tm.GetRound(); } catch { return; }
+        if (r < 2) return;
+        bool host = CoopNet.Mode == CoopMode.Host;
+        // Enemy triggers are spawned when the ENEMY phase begins, so they act before
+        // our units can shoot them (r182/r183: the auto-combat brain killed or pinned
+        // every one spawned in our phase before its first turn).
+        if (host && !PlayerPhase(tm) && !Replication.SyncPauseActive)
+        {
+            if (DebugSync.Has("acid") && _done.Add("acid")) Acid(tm);
+            if (DebugSync.Has("fire") && _done.Add("fire")) Fire(tm);
+            if (DebugSync.Has("perkfire") && _done.Add("perkfire")) PerkFire(tm);
+        }
+        if (!PlayerPhase(tm)) return;
+        if (!host && DebugSync.Has("mgburst")) MgBurst(tm);
+        if (DebugSync.Has("bunker")) Bunker(tm, host);
+        if (!host && DebugSync.Has("moddmg") && _done.Add("moddmg")) ModDmg(tm);
+        if (host && DebugSync.Has("rally") && r >= 3) Rally(tm);
+    }
+
+    private static void Acid(TacticalManager tm)
+    {
+        EnsureEntityTemplatesLoaded();
+        var aliens = Names<EntityTemplate>(n => n.StartsWith("enemy.alien"));
+        Plugin.Logger.LogInfo($"[DEBUG] scenario acid: alien templates: {string.Join(" ", aliens)}");
+        string pick = aliens.Find(n => n.Contains("acid") || n.Contains("spit") || n.Contains("bombard") || n.Contains("spore"));
+        if (pick == null) { Plugin.Logger.LogWarning("[DEBUG] scenario acid: no acid alien template by name -- see the list above"); return; }
+        var target = First(PlayerUnits(tm, local: false, vehicles: false)) ?? First(PlayerUnits(tm, local: false, vehicles: true));
+        if (target == null) { Plugin.Logger.LogWarning("[DEBUG] scenario acid: no client unit"); return; }
+        // 3-5 tiles out, at the enemy phase: at 2 tiles in our phase it was pinned by
+        // our MG before it ever fired (r182).
+        SpawnNear(target, pick, 3, 5, "acid");
+    }
+
+    private static void Fire(TacticalManager tm)
+    {
+        var target = First(PlayerUnits(tm, local: false, vehicles: true)) ?? First(PlayerUnits(tm, local: null, vehicles: true));
+        if (target == null) { Plugin.Logger.LogWarning("[DEBUG] scenario fire: no player vehicle"); return; }
+        SpawnNear(target, "enemy.pirate_flamethrower_team", 2, 3, "fire");
+    }
+
+    private static void PerkFire(TacticalManager tm)
+    {
+        int n = 0;
+        foreach (var a in new List<Actor>(PlayerUnits(tm, local: null, vehicles: false)))
+        {
+            var p = Pos(a);
+            if (p == null) continue;
+            foreach (var perk in new[] { "perk.counter_strike", "perk.overtime_murdock" })
+                DebugSync.Request($"grantskill|{p.Value.x}|{p.Value.y}|{perk}");
+            if (SpawnNear(a, "enemy.pirate_outcasts", 2, 3, "perkfire")) n++;
+        }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario perkfire: perks + an enemy beside {n} squad(s)");
+    }
+
+    // Client side: our tank's twin-MG area attack at an enemy in range; spawn one
+    // first (once) if none is in range.
+    private static int _mgStep;
+    private static void MgBurst(TacticalManager tm)
+    {
+        if (_mgStep >= 3 || !TurnControl.IsMyTurn) return;
+        var tank = First(PlayerUnits(tm, local: true, vehicles: true));
+        if (tank == null) return;
+        Menace.Tactical.Skills.Skill skill = null;
+        try
+        {
+            var all = tank.GetSkills()?.GetAllSkills();
+            for (int i = 0; i < (all?.Count ?? 0); i++)
+            {
+                var s = all[i]?.TryCast<Menace.Tactical.Skills.Skill>();
+                string id = s?.GetID() ?? "";
+                if (id.Contains("twin") && id.Contains("suppress") && !id.Contains("medium")) { skill = s; break; }
+            }
+        }
+        catch { }
+        if (skill == null) { if (_mgStep == 0) Plugin.Logger.LogWarning("[DEBUG] scenario mgburst: our vehicle has no twin-MG suppression skill (run with mbt)"); _mgStep = 3; return; }
+        var tp = Pos(tank).Value;
+        Actor enemy = null;
+        foreach (var e in DesyncDetector.AllActors(tm))
+        {
+            try
+            {
+                if (e == null || e.IsDying() || Ownership.IsKnownPlayerUnit(e) || e.IsAlliedWithPlayer()) continue;
+                var ep = Pos(e);
+                if (ep != null && Math.Max(Math.Abs(ep.Value.x - tp.x), Math.Abs(ep.Value.y - tp.y)) <= 7) { enemy = e; break; }
+            }
+            catch { }
+        }
+        if (enemy == null)
+        {
+            if (_mgStep == 0) { _mgStep = 1; SpawnNear(tank, "enemy.pirate_outcasts", 4, 6, "mgburst"); }
+            return;
+        }
+        _mgStep = 3;
+        var et = enemy.GetLastTile();
+        bool ok = false;
+        try { ok = skill.Use(et, Menace.Tactical.Skills.UsageParameter.Default); } catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario mgburst: Use threw {e.GetType().Name}"); }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario mgburst: '{skill.GetID()}' from our tank at '{DesyncDetector.TemplateNameOf(enemy)}': {(ok ? "used" : "refused")}");
+    }
+
+    // Host: give our Pike a rally skill; once Pike has it, break a client's squad
+    // the way an enemy hit does (as gpanic) and rally it in the same step.
+    private static int _rallyStep;
+    private static string _rallySkill;
+    private static void Rally(TacticalManager tm)
+    {
+        if (_rallyStep >= 3 || !TurnControl.IsMyTurn) return;
+        Actor victim = null, pike = null;
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            try
+            {
+                if (a == null || a.IsDying() || !Ownership.IsKnownPlayerUnit(a) || ContainerSync.IsContained(a)) continue;
+                string n = DesyncDetector.TemplateNameOf(a);
+                if (!Ownership.IsLocal(a) && n.StartsWith("player_squad.") && a.GetMorale() > 1f) victim ??= a;
+                if (Ownership.IsLocal(a) && n.Contains("pike") && !a.IsTurnDone()) pike ??= a;
+            }
+            catch { }
+        }
+        if (victim == null || pike == null) return;
+        if (_rallyStep == 0)
+        {
+            DebugSync.EnsureSkillTemplatesLoaded();
+            var cands = Names<Menace.Tactical.Skills.SkillTemplate>(n => n.Contains("rally") || n.Contains("discipline") || n.Contains("taking_command") || n.Contains("inspire") || n.Contains("morale"));
+            Plugin.Logger.LogInfo($"[DEBUG] scenario rally: candidate skills: {string.Join(" ", cands)}");
+            _rallySkill = cands.Find(n => n.Contains("rally") && n.StartsWith("active.")) ?? cands.Find(n => n.Contains("rally") && !n.StartsWith("effect."));
+            if (_rallySkill == null) { Plugin.Logger.LogWarning("[DEBUG] scenario rally: no rally skill by name -- see the list above"); _rallyStep = 3; return; }
+            var pp = Pos(pike).Value;
+            DebugSync.Request($"grantskill|{pp.x}|{pp.y}|{_rallySkill}");
+            _rallyStep = 1;
+            return;
+        }
+        var skill = pike.GetSkills()?.GetSkillByID(_rallySkill, null)?.TryCast<Menace.Tactical.Skills.Skill>();
+        if (skill == null) { if (++_rallyStep >= 3) Plugin.Logger.LogWarning($"[DEBUG] scenario rally: '{_rallySkill}' not on Pike"); return; }
+        _rallyStep = 3;
+        // Break it: our copy to 0, the owner gets the hit's esup (as gpanic).
+        bool prev = Replication.ApplyingRemote;
+        Replication.ApplyingRemote = true;
+        try { victim.SetMorale(0f); } finally { Replication.ApplyingRemote = prev; }
+        var vp = Pos(victim).Value;
+        var msg = new CoopMsg { T = "esup", AX = vp.x, AY = vp.y, Prm = (int)Math.Round(victim.GetSuppression()), Seed = 0 };
+        Replication.StampIds(msg, victim, isOrder: false);
+        CoopNet.Send(msg);
+        int apBefore = -1; try { apBefore = victim.GetActionPoints(); } catch { }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario rally: broke '{DesyncDetector.TemplateNameOf(victim)}' (now {victim.GetMoraleState()}, ap {apBefore}); Pike rallies it");
+        bool ok = false;
+        try { ok = skill.Use(victim.GetLastTile(), Menace.Tactical.Skills.UsageParameter.Default); } catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario rally: Use threw {e.GetType().Name}"); }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario rally: '{_rallySkill}' {(ok ? "used" : "refused")}; here now ap {victim.GetActionPoints()}, morale {victim.GetMorale():F0}, {victim.GetMoraleState()}");
+    }
+
+    // ---- bunker (#82, user 2026-12-06: "spawn a building and put a unit in it") ----
+    // host:   spawns an enterable building (the template of one already on the map)
+    //         2-3 tiles from a CLIENT squad, synced; once that squad is inside on
+    //         the host too, destroys the building locally, as an enemy shot would.
+    // client: walks its squad into the nearest empty building (its own order).
+    // Compare: the squad's fate, [KILL]/ROSTER and the hash on both logs.
+    private static int _bunkerStep;
+    private static void Bunker(TacticalManager tm, bool host)
+    {
+        if (_bunkerStep >= 9) return;
+        if (host) BunkerHost(tm); else BunkerClient(tm);
+    }
+
+    private static Structure EmptyBuildingNear(TacticalManager tm, Vector2Int p, int maxD)
+    {
+        Structure best = null; int bestD = int.MaxValue;
+        var list = tm.m_Structures;
+        for (int i = 0; i < (list?.Count ?? 0); i++)
+        {
+            try
+            {
+                var st = list[i];
+                if (st == null || !st.IsAlive() || !st.IsContainerForEntities() || st.IsContainingAnotherEntity()) continue;
+                var q = st.GetTile()?.GetTilePos();
+                if (q == null) continue;
+                int d = Math.Max(Math.Abs(q.Value.x - p.x), Math.Abs(q.Value.y - p.y));
+                if (d <= maxD && d < bestD) { bestD = d; best = st; }
+            }
+            catch { }
+        }
+        return best;
+    }
+
+    private static void BunkerHost(TacticalManager tm)
+    {
+        if (_bunkerStep == 0)
+        {
+            if (!TurnControl.IsMyTurn) return;
+            var sq = First(PlayerUnits(tm, local: false, vehicles: false));
+            if (sq == null) return;
+            _bunkerStep = 1;
+            string tmpl = null; int hp = 0;
+            var list = tm.m_Structures;
+            var kinds = new List<string>();
+            for (int i = 0; i < (list?.Count ?? 0); i++)
+            {
+                try
+                {
+                    var st = list[i];
+                    if (st == null || !st.IsContainerForEntities()) continue;
+                    string n = st.GetTemplate()?.name;
+                    if (n == null) continue;
+                    if (!kinds.Contains(n)) kinds.Add(n);
+                    if (tmpl == null) { tmpl = n; hp = Math.Max(1, st.GetHitpointsMax()); }
+                }
+                catch { }
+            }
+            Plugin.Logger.LogInfo($"[DEBUG] scenario bunker: enterable building kinds on the map: {string.Join(" ", kinds)}");
+            if (tmpl == null)
+            {
+                EnsureEntityTemplatesLoaded();
+                var c = Names<EntityTemplate>(n => n.Contains("bunker") || n.Contains("building"));
+                Plugin.Logger.LogInfo($"[DEBUG] scenario bunker: building templates: {string.Join(" ", c)}");
+                tmpl = c.Find(n => n.Contains("bunker")) ?? (c.Count > 0 ? c[0] : null);
+                hp = 100;
+            }
+            if (tmpl == null) { Plugin.Logger.LogWarning("[DEBUG] scenario bunker: no building template -- the client uses an existing building"); return; }
+            var p = Pos(sq).Value;
+            Tile t = null;
+            for (int d = 2; d <= 3 && t == null; d++)
+                for (int dx = -d; dx <= d && t == null; dx++)
+                    for (int dy = -d; dy <= d && t == null; dy++)
+                    {
+                        if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != d) continue;
+                        var c = Replication.GetTileAt(p.x + dx, p.y + dy);
+                        try { if (c != null && c.IsEmpty() && !c.HasStructure()) t = c; } catch { }
+                    }
+            if (t == null) { Plugin.Logger.LogWarning("[DEBUG] scenario bunker: no free tile beside the client squad"); return; }
+            var tp = t.GetTilePos();
+            Plugin.Logger.LogInfo($"[DEBUG] scenario bunker: spawning '{tmpl}' (hp {hp}) at ({tp.x},{tp.y}) beside '{DesyncDetector.TemplateNameOf(sq)}' ({p.x},{p.y})");
+            DebugSync.Request($"building|{tmpl}|{tp.x}|{tp.y}|{hp}");
+            return;
+        }
+        // Destroy it once a client squad is inside HERE and nothing is in flight.
+        if (Replication.ActionBlockedByLock() || Replication.AnyActorMoving()) return;
+        var all = tm.m_Structures;
+        for (int i = 0; i < (all?.Count ?? 0); i++)
+        {
+            try
+            {
+                var st = all[i];
+                if (st == null || !st.IsAlive()) continue;
+                var inside = st.GetContainedEntity()?.TryCast<Actor>();
+                if (inside == null || inside.IsDying() || !Ownership.IsKnownPlayerUnit(inside) || Ownership.IsLocal(inside)) continue;
+                _bunkerStep = 9;
+                var q = st.GetTile()?.GetTilePos();
+                Plugin.Logger.LogInfo($"[DEBUG] scenario bunker: destroying '{StructureSync.Name(st)}' at ({q?.x},{q?.y}) with the client's '{DesyncDetector.TemplateNameOf(inside)}' inside (living={inside.GetElements()?.Count ?? -1}) -- locally");
+                st.Die(false);
+                Plugin.Logger.LogInfo($"[DEBUG] scenario bunker: after -- '{DesyncDetector.TemplateNameOf(inside)}' dying={inside.IsDying()} living={inside.GetElements()?.Count ?? -1} contained={ContainerSync.IsContained(inside)}");
+                return;
+            }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario bunker: destroy threw {e.GetType().Name}: {e.Message}"); _bunkerStep = 9; return; }
+        }
+    }
+
+    private static void BunkerClient(TacticalManager tm)
+    {
+        if (_bunkerStep >= 3 || !TurnControl.IsMyTurn || Replication.ActionBlockedByLock() || Replication.AnyActorMoving()) return;
+        foreach (var sq in new List<Actor>(PlayerUnits(tm, local: true, vehicles: false)))
+        {
+            Vector2Int p;
+            try { if (sq.IsTurnDone()) continue; p = Pos(sq).Value; } catch { continue; }
+            var st = EmptyBuildingNear(tm, p, 4);
+            if (st == null) continue;
+            var q = st.GetTile().GetTilePos();
+            var act = MovementAction.Enter;
+            bool ok = false;
+            try { ok = sq.MoveTo(st.GetTile(), ref act, MovementFlags.None); } catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario bunker: MoveTo threw {e.GetType().Name}"); }
+            Plugin.Logger.LogInfo($"[DEBUG] scenario bunker: '{DesyncDetector.TemplateNameOf(sq)}' ({p.x},{p.y}) enters '{StructureSync.Name(st)}' at ({q.x},{q.y}): {(ok ? "moving" : "REFUSED")}");
+            _bunkerStep = ok ? 3 : _bunkerStep + 1;
+            return;
+        }
+    }
+
+    // ---- moddmg (#84, user 2026-12-06: "just spawn module damage to a vehicle") ----
+    // Client, its own phase: holding its own action lock (an action of ours in
+    // flight), adds a vehicle DamageEffect skill to a vehicle -- what the engine
+    // does when one of our hits rolls a defect. Host log: "[EFX] ... (partner's)".
+    private static void ModDmg(TacticalManager tm)
+    {
+        if (!TurnControl.IsMyTurn) { _done.Remove("moddmg"); return; }
+        Actor veh = First(PlayerUnits(tm, local: true, vehicles: true)) ?? First(PlayerUnits(tm, local: null, vehicles: true));
+        if (veh == null)
+            foreach (var a in DesyncDetector.AllActors(tm))
+                try { if (a != null && !a.IsDying() && DesyncDetector.TemplateNameOf(a).Contains("vehicle")) { veh = a; break; } } catch { }
+        if (veh == null) { Plugin.Logger.LogWarning("[DEBUG] scenario moddmg: no vehicle on the map (run with mbt)"); return; }
+        // Module damage is a DEFECT: DefectTemplate.DamageEffect is the skill the
+        // engine adds (r186: no SkillTemplate is typed DamageEffect by itself).
+        var effects = new List<Menace.Tactical.Skills.SkillTemplate>();
+        var names = new List<string>();
+        try
+        {
+            var type = Il2CppInterop.Runtime.Il2CppType.Of<DefectTemplate>();
+            string folder = Menace.Tools.DataTemplateLoader.GetBaseFolder(type);
+            Resources.LoadAll(folder ?? "", type);
+            var all = Resources.FindObjectsOfTypeAll(type);
+            for (int i = 0; i < all.Length; i++)
+            {
+                try
+                {
+                    var d = all[i]?.TryCast<DefectTemplate>();
+                    var t = d?.DamageEffect;
+                    if (t == null || names.Contains(t.name)) continue;
+                    effects.Add(t); names.Add(t.name);
+                }
+                catch { }
+            }
+            Plugin.Logger.LogInfo($"[DEBUG] scenario moddmg: {all.Length} defect template(s) from '{folder}', effects: {string.Join(" ", names)}");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario moddmg: defect scan threw {e.GetType().Name}: {e.Message}"); }
+        var pick = effects.Find(t => t.name.Contains("engine")) ?? effects.Find(t => t.name.Contains("weapon")) ?? (effects.Count > 0 ? effects[0] : null);
+        if (pick == null) { Plugin.Logger.LogWarning("[DEBUG] scenario moddmg: no defect damage effect"); return; }
+        Replication.AcquireActionLock();
+        bool ok = false;
+        try
+        {
+            var skill = pick.CreateSkill(new Il2CppSystem.Nullable<Menace.Strategy.Origin>(new Menace.Strategy.Origin(pick, -1, null, -1)));
+            ok = skill != null && veh.GetSkills().Add(skill);
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario moddmg: add threw {e.GetType().Name}: {e.Message}"); }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario moddmg: '{pick.name}' on '{DesyncDetector.TemplateNameOf(veh)}' ({(Ownership.IsLocal(veh) ? "ours" : "not ours")}): {(ok ? "added" : "REFUSED")}");
+    }
+}

@@ -37,8 +37,14 @@ internal static class EffectSync
     {
         try
         {
-            var t = s?.GetTemplate()?.Type;
-            return t == SkillType.DamageEffect || t == SkillType.StatusEffect;
+            var st = s?.GetTemplate();
+            var t = st?.Type;
+            if (t == SkillType.DamageEffect || t == SkillType.StatusEffect) return true;
+            // Vehicle defects (DefectTemplate.DamageEffect) are not typed DamageEffect:
+            // r187 -- 'damage_effect.engine_damaged' added on the guest, never relayed;
+            // no 'damage_effect.*' was relayed in any run before (#84).
+            string n = st?.name;
+            return n != null && n.StartsWith("damage_effect.", StringComparison.Ordinal);
         }
         catch { return false; }
     }
@@ -58,6 +64,10 @@ internal static class EffectSync
         if (Replication.InOwnHit || Replication.HostDecidesHitInReplay) return true;
         if (Replication.ApplyingRemote || Replication.InPartnersHit) return false;
         if (Replication.LockHeldByMe) return true;
+        // Deployment (round 0) runs on every machine -- the host's "not the players'
+        // turn" there is not its AI turn. r174-r181: 'effect.out_of_the_craters'
+        // relayed at deploy, skipped on the guest ("not here") every battle.
+        try { if (TacticalManager.Get().GetRound() < 1) return false; } catch { }
         try { return CoopNet.Mode == CoopMode.Host && !TacticalManager.Get().IsPlayerTurn(); } catch { return false; }
     }
 

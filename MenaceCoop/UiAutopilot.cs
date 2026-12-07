@@ -495,6 +495,9 @@ internal static class UiAutopilot
                 // v0.7.15: the button exists before any mission is picked, and
                 // pressing it then throws inside the game's own handler (r85).
                 var selectScreen = TopScreenAs<MissionSelectUIScreen>();
+#if COOP_DEVTOOLS
+                if (CoopNet.Mode == CoopMode.Host && DebugSync.Has("mbt")) VehicleSlotProbe.MbtSetup();
+#endif
                 if (selectScreen?.m_SelectedPoi != null
                     && Press(selectScreen.m_PlanMissionButton, "PlanMission")) return;
                 OpenFirstMissionDirectly();

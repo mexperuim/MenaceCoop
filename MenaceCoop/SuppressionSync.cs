@@ -137,6 +137,8 @@ internal static class SuppressionSyncPatches
     private static bool SkipReplayedMorale(Actor __instance)
     {
         if (!CoopNet.Connected || !Ownership.Active) return true;
+        // The owner's own panicked unit recovering in its turn end (Replication.OwnerRecoveryFor).
+        if (Replication.OwnerRecoveryFor != IntPtr.Zero && __instance != null && __instance.Pointer == Replication.OwnerRecoveryFor) return true;
         // AI MORALE IS THE HOST'S (user, 2026-10-03), except a client's OWN hit,
         // whose morale it decides and relays (the host swallows that damage, so
         // it never sees those morale events). Any other AI morale effect on a

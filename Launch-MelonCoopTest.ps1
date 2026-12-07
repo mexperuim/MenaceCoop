@@ -45,7 +45,7 @@ param(
     [ValidateRange(2, 4)][int]$Players = 2,
     # DebugSync harness scenario: all | vip | none ("none" = clean mission, for
     # AutoCombat capture tests -- the injected enemy changes the fight).
-    [ValidatePattern("^(none|revive|structure|reload|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks)(,(revive|structure|reload|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks))*$")][string]$Scenario = "none",
+    [ValidatePattern("^(none|revive|structure|reload|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg)(,(revive|structure|reload|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg))*$")][string]$Scenario = "none",
     # Sized for this machine: three 1920x1080 monitors, 1040px of working height
     # each. 1600x900 leaves room for the title bar and to grab the window, and is
     # meant to be dragged onto a monitor of its own rather than tiled beside the

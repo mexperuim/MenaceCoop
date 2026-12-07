@@ -413,6 +413,12 @@ internal static class TurnControl
             return;
         }
         PassControl("partner passed the turn", PassTarget());
+        // A CLIENT'S PASS ENDS NO UNIT EITHER (BUGS #72, second report: "player 2
+        // passes the turn back so player 1 moves again -> player 1 hourglass").
+        // Same standoff as the host's own pass: the host's engine stays on the
+        // players while the player handed control may be waiting on an AI
+        // activation that no unit end will start. Same check, same "hoststay".
+        Replication.NoteHostPassedTurn();
     }
 
     // An explicit pass goes to the next seat with something to move; if nobody

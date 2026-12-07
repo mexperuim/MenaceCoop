@@ -10,6 +10,37 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.3.2 - 2026-12-06 - player bug reports
+
+Requires MENACE v0.7.18. Everyone in the session must update.
+
+### Fixed
+
+- Vehicle module damage (engine or weapon damaged or destroyed, fires, crew hit)
+  now shows on every player's screen. Before, only the player whose shot caused
+  it saw it.
+- A panicked squad commanded by a joining player could stay panicked for many
+  turns: its recovery at turn end was discarded. It now recovers at the end of
+  the turn it panicked in, as in single player.
+- A panicked squad stood still instead of running. It now moves a few tiles away
+  from the nearest enemy before it recovers, when a move can be made at that moment.
+- A rally (Pike) that ends a panic now gives the squad its action points back on
+  every player's screen, not only on the screen of the player who used it.
+- PASS TURN pressed by a joining player now gets the same check as the host's: the
+  player handed the turn is told when the host's game stays on the players, so
+  they are not left waiting on an AI turn (hourglass).
+- A joining player's log no longer warns about an effect "for a unit that is not
+  here" at every battle start: effects every player's game adds itself during
+  deployment are no longer sent by the host.
+
+### Changed
+
+- Removed development probes for bugs that are fixed (weapon jams, drone and ship
+  support effects, morale events, element deaths, fleeing squads, bleed-out). They
+  only logged, and only with the developer probe setting on.
+
+---
+
 ## v5.3.1 - 2026-11-08 - game v0.7.18, mission start over real connections
 
 Requires MENACE v0.7.18. Everyone in the session must update.

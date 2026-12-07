@@ -2,12 +2,13 @@
 using System.Text;
 using HarmonyLib;
 using Il2CppMenace.Tactical;
-using Il2CppMenace.OffmapAbilities;
 using Menace = Il2CppMenace;   // MelonLoader prefixes game namespaces; keeps Menace.X.Y references compiling
 
 namespace MenaceCoop;
 
-// PROBES FOR THE FOUR REPORTS THAT CANNOT BE FIXED BY READING.
+// PROBES FOR REPORTS THAT CANNOT BE FIXED BY READING. (2026-12-06: the probes
+// for reports 1-3, #19, #28, #37 and leader bleed-out were removed -- those bugs
+// are fixed; reports 1-4 below are kept as the history of this file.)
 //
 // Every stub in this engine has no method body, so behaviour is established by
 // PROBING, never by inference -- a rule this project earned three separate times.
@@ -42,44 +43,6 @@ internal static class BugProbes
 {
     internal static bool On => Plugin.ProbeBugs != null && Plugin.ProbeBugs.Value;
 
-    // BUGS.md #37: follow every squad that has broken, on both machines. r69's
-    // guest lost three fleeing members with no death, right after replaying the
-    // host's hit on them. Log each change in its living count, and the moment it
-    // leaves the actor list (retreated off the map, or removed).
-    private static readonly System.Collections.Generic.Dictionary<IntPtr, (Actor a, string name, int living)> _fleeing = new();
-    private static float _fleeCheckAt;
-    internal static void TrackFleeing(Actor a)
-    {
-        try { if (!_fleeing.ContainsKey(a.Pointer)) _fleeing[a.Pointer] = (a, DesyncDetector.TemplateNameOf(a), a.GetElements()?.Count ?? -1); }
-        catch { }
-    }
-    internal static void TickFleeing(TacticalManager tm)
-    {
-        if (!On || _fleeing.Count == 0 || tm == null) return;
-        float now = UnityEngine.Time.realtimeSinceStartup;
-        if (now < _fleeCheckAt) return;
-        _fleeCheckAt = now + 0.25f;
-        var present = new System.Collections.Generic.HashSet<IntPtr>();
-        foreach (var x in DesyncDetector.AllActors(tm)) if (x != null) present.Add(x.Pointer);
-        foreach (var key in new System.Collections.Generic.List<IntPtr>(_fleeing.Keys))
-        {
-            var (a, name, was) = _fleeing[key];
-            if (!present.Contains(key))
-            {
-                Plugin.Logger.LogWarning($"[PROBE:{Side}] FLEEING '{name}' left the board (had {was} living) remote={Replication.ApplyingRemote} partnersHit={Replication.InPartnersHit}");
-                _fleeing.Remove(key);
-                continue;
-            }
-            int now2 = -1;
-            try { now2 = a.GetElements()?.Count ?? -1; } catch { }
-            if (now2 == was) continue;
-            string at = "?";
-            try { var p = a.GetLastTile()?.GetTilePos(); if (p != null) at = $"({p.Value.x},{p.Value.y})"; } catch { }
-            Plugin.Logger.LogWarning($"[PROBE:{Side}] FLEEING '{name}' at {at} living {was} -> {now2} dying={a.IsDying()} remote={Replication.ApplyingRemote} partnersHit={Replication.InPartnersHit}");
-            _fleeing[key] = (a, name, now2);
-        }
-    }
-
     // Which side wrote the line. Reading a host/guest pair is the whole method,
     // so every line must say which log it belongs to without cross-referencing.
     private static string Side => CoopNet.Mode == CoopMode.Host ? "H" : (CoopNet.Mode == CoopMode.Guest ? "G" : "-");
@@ -105,53 +68,6 @@ internal static class BugProbes
         if (t == null) return "null";
         try { var p = t.GetTilePos(); return $"({p.x},{p.y})"; } catch { return "unreadable"; }
     }
-
-    // ---- 1 + 2: skill effect handlers, on both machines ---------------------
-    // OnUse fires on the acting machine AND on the receiver when the skill is
-    // replayed, so a host/guest pair tells us whether the effect ran at all on
-    // the partner, and with what target.
-    internal static void EffectUse(object handler, Actor user, Tile target)
-    {
-        if (!On) return;
-        try
-        {
-            Plugin.Logger.LogWarning(
-                $"[PROBE:{Side}] EFFECT-USE {handler?.GetType()?.Name} user={Who(user)} target={TileStr(target)} "
-                + $"remote={Replication.ApplyingRemote}");
-        }
-        catch { }
-    }
-
-    internal static void EffectApply(object handler, Actor user, Tile target, bool isHit)
-    {
-        if (!On) return;
-        try
-        {
-            Plugin.Logger.LogWarning(
-                $"[PROBE:{Side}] EFFECT-APPLY {handler?.GetType()?.Name} user={Who(user)} target={TileStr(target)} "
-                + $"isHit={isHit} remote={Replication.ApplyingRemote}");
-        }
-        catch { }
-    }
-
-    // ---- 3: ship support ----------------------------------------------------
-    internal static void OffmapUse(OffmapAbilityInstance inst)
-    {
-        if (!On) return;
-        try
-        {
-            Plugin.Logger.LogWarning(
-                $"[PROBE:{Side}] OFFMAP-USE '{inst?.TemplateId}' instance={inst?.InstanceId} "
-                + $"remaining={inst?.RemainingUses} skill='{SafeSkill(inst)}' type={SafeType(inst)}");
-        }
-        catch { }
-    }
-
-    private static string SafeSkill(OffmapAbilityInstance i)
-    { try { return i?.SkillTemplate?.name ?? "null"; } catch { return "?"; } }
-
-    private static string SafeType(OffmapAbilityInstance i)
-    { try { return i == null ? "?" : i.OffmapAbilityType.ToString(); } catch { return "?"; } }
 
     // ---- 4: cross-owned boarding -------------------------------------------
     // The rider bug was one faction's transport ejecting its own passengers.
@@ -190,19 +106,6 @@ internal static class BugProbes
         catch { }
     }
 
-    internal static string WhoEl(Element el)
-    {
-        try
-        {
-            var a = el?.GetEntity()?.TryCast<Actor>();
-            int sq = -1, slot = -1;
-            try { sq = el.GetSquaddieId(); } catch { }
-            try { slot = el.GetElementIndex(); } catch { }
-            return $"{Who(a)} sq{sq} slot{slot}";
-        }
-        catch { return "?"; }
-    }
-
     private static string CrossOwned(Actor a, Actor b)
     {
         try
@@ -222,51 +125,6 @@ internal static class BugProbes
 [HarmonyPatch]
 internal static class BugProbePatches
 {
-    // The suicide (anti-tank) drone specifically -- report 1.
-    [HarmonyPatch(typeof(Menace.Tactical.Skills.Effects.SuicideDroneHandler),
-                  nameof(Menace.Tactical.Skills.Effects.SuicideDroneHandler.OnUse))]
-    [HarmonyPostfix]
-    private static void DroneOnUse(Menace.Tactical.Skills.Effects.SuicideDroneHandler __instance,
-                                   Actor _user, Tile _targetTile)
-        => BugProbes.EffectUse(__instance, _user, _targetTile);
-
-    [HarmonyPatch(typeof(Menace.Tactical.Skills.Effects.SuicideDroneHandler),
-                  nameof(Menace.Tactical.Skills.Effects.SuicideDroneHandler.OnApply))]
-    [HarmonyPostfix]
-    private static void DroneOnApply(Menace.Tactical.Skills.Effects.SuicideDroneHandler __instance,
-                                     Actor _user, Tile _targetTile, bool _isHit)
-        => BugProbes.EffectApply(__instance, _user, _targetTile, _isHit);
-
-    // Ship support -- report 3. Prefix so the count shown is the pre-spend one and
-    // the line lands before OffmapSync's own relay line.
-    [HarmonyPatch(typeof(OffmapAbilityInstance), nameof(OffmapAbilityInstance.ConsumeUse))]
-    [HarmonyPrefix]
-    private static void OffmapUsed(OffmapAbilityInstance __instance) => BugProbes.OffmapUse(__instance);
-
-    // Morale after a kill -- probe 7 (BUGS.md #19): guest 4 vs host 65 on an enemy
-    // whose sister squad had just died. Which machine applies which morale event,
-    // and under which flags? Non-player units only; before and after values.
-    [HarmonyPatch(typeof(Actor), nameof(Actor.ApplyMorale))]
-    [HarmonyPrefix]
-    private static void MoraleBefore(Actor __instance, out float __state)
-    {
-        __state = -1f;
-        try { __state = __instance.GetMorale(); } catch { }
-    }
-
-    [HarmonyPatch(typeof(Actor), nameof(Actor.ApplyMorale))]
-    [HarmonyPostfix]
-    private static void MoraleAfter(Actor __instance, MoraleEvent _event, float _value, float __state)
-    {
-        if (!BugProbes.On) return;
-        try
-        {
-            if (Ownership.Active && Ownership.IsKnownPlayerUnit(__instance)) return;
-            Plugin.Logger.LogWarning($"[PROBE:{(CoopNet.Mode == CoopMode.Host ? "H" : "G")}] MORALE '{DesyncDetector.TemplateNameOf(__instance)}' {_event} {_value:F0}: {__state:F0} -> {__instance.GetMorale():F0} remote={Replication.ApplyingRemote} suppress={Replication.SuppressElementDamage}");
-        }
-        catch { }
-    }
-
     // BUGS.md #37: a routing squad vanished on the shooter's machine only (r69),
     // three members gone with no Element death. Which machines see the morale-STATE
     // change, and how many members are alive at that instant? (The snapshot's
@@ -279,7 +137,6 @@ internal static class BugProbePatches
         try
         {
             Plugin.Logger.LogWarning($"[PROBE:{(CoopNet.Mode == CoopMode.Host ? "H" : "G")}] MORALE-STATE '{DesyncDetector.TemplateNameOf(_actor)}' -> {_moraleState} morale={_actor?.GetMorale():F0} living={_actor?.GetElements()?.Count ?? -1} dying={_actor?.IsDying()} remote={Replication.ApplyingRemote}");
-            if (_actor != null && _moraleState == MoraleState.Fleeing) BugProbes.TrackFleeing(_actor);
         }
         catch { }
     }
@@ -298,74 +155,4 @@ internal static class BugProbePatches
         BugProbes.Death("ELEMENT", e, false);
     }
 
-    // BUGS.md #28, bodies missing on the partner's machine. The engine's own kill
-    // never calls Element.Die() (run 30: zero local DIE-ELEMENT lines), while the
-    // relay does. Which of these does a local kill run, in what order, and with
-    // what DamageInfo? That is the sequence a relayed death must reproduce.
-    [HarmonyPatch(typeof(Element), nameof(Element.OnDeath))]
-    [HarmonyPrefix]
-    private static void ElementOnDeath(Element __instance, Entity _attacker, DamageInfo _damageInfo, int _damageAppliedToElement, Menace.Tactical.Skills.Skill _skill)
-    {
-        if (!BugProbes.On) return;
-        try
-        {
-            string di = _damageInfo == null ? "null"
-                : $"fatality={_damageInfo.FatalityType} vis={_damageInfo.DamageVisualizationType} dmg={_damageInfo.Damage} elDestroyed={_damageInfo.IsElementDestroyed} targetDestroyed={_damageInfo.IsTargetDestroyed} aoe={_damageInfo.IsAoE}";
-            Plugin.Logger.LogWarning($"[PROBE:{(CoopNet.Mode == CoopMode.Host ? "H" : "G")}] ELEMENT-ONDEATH {BugProbes.WhoEl(__instance)} attacker={DesyncDetector.TemplateNameOf(_attacker?.TryCast<Actor>())} skill={_skill?.GetID()} applied={_damageAppliedToElement} {di} remote={Replication.ApplyingRemote}");
-        }
-        catch { }
-    }
-
-    [HarmonyPatch(typeof(Element), nameof(Element.OnDeathComplete))]
-    [HarmonyPrefix]
-    private static void ElementDeathComplete(Element __instance)
-    {
-        if (!BugProbes.On) return;
-        try { Plugin.Logger.LogWarning($"[PROBE:{(CoopNet.Mode == CoopMode.Host ? "H" : "G")}] ELEMENT-DEATHCOMPLETE {BugProbes.WhoEl(__instance)} remote={Replication.ApplyingRemote}"); }
-        catch { }
-    }
-
-    [HarmonyPatch(typeof(Element), nameof(Element.CleanUpOnDeath))]
-    [HarmonyPrefix]
-    private static void ElementCleanUp(Element __instance)
-    {
-        if (!BugProbes.On) return;
-        try { Plugin.Logger.LogWarning($"[PROBE:{(CoopNet.Mode == CoopMode.Host ? "H" : "G")}] ELEMENT-CLEANUP {BugProbes.WhoEl(__instance)} remote={Replication.ApplyingRemote}"); }
-        catch { }
-        // #37: WHO REMOVES A FLEEING SOLDIER ON A CLIENT? A live element (hp > 0)
-        // cleaned up outside any relay is an escape this machine decided by itself.
-        // The game's own (IL2CPP) stack names the engine entry point to hold.
-        try
-        {
-            if (CoopNet.Mode == CoopMode.Guest && !Replication.ApplyingRemote && __instance.GetHitpoints() > 0
-                && _fleeStacks < 6)
-            {
-                _fleeStacks++;
-                var st = new Il2CppSystem.Diagnostics.StackTrace(true);
-                Plugin.Logger.LogWarning($"[PROBE:G] FLEE-STACK live element cleaned up locally:\n{st.ToString()}");
-                Plugin.Logger.LogWarning($"[PROBE:G] FLEE-STACK managed:\n{Environment.StackTrace}");
-            }
-        }
-        catch (Exception e) { Plugin.Logger.LogWarning($"[PROBE:G] FLEE-STACK failed: {e.Message}"); }
-    }
-    private static int _fleeStacks;
-}
-
-// Leader bleed-out (AutoCombat's revive path; the user reports revival never
-// happens). Where and when does a leader start bleeding out, on each machine?
-// Own class so a signature mismatch only drops this probe.
-[HarmonyPatch]
-internal static class BleedOutProbe
-{
-    [HarmonyPatch(typeof(TacticalManager), nameof(TacticalManager.InvokeOnBleedingOut))]
-    [HarmonyPostfix]
-    private static void Bleeding(Menace.Strategy.BaseUnitLeader _leader, int _remainingRounds)
-    {
-        if (!BugProbes.On) return;
-        try
-        {
-            Plugin.Logger.LogWarning($"[PROBE:{(CoopNet.Mode == CoopMode.Host ? "H" : "G")}] BLEEDOUT leader='{_leader?.ToString()}' rounds={_remainingRounds} isBleeding={_leader?.IsBleedingOut()} remote={Replication.ApplyingRemote}");
-        }
-        catch { }
-    }
 }

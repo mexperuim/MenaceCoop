@@ -1,9 +1,17 @@
-﻿# MenaceCoop v5.3.1 (MelonLoader)
+﻿# MenaceCoop v5.3.2 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.7.18 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.3.2
+Requires MENACE v0.7.18. Everyone in the session must update.
+- Fixed: vehicle module damage (engine, weapons, fires, crew) now shows for every player.
+- Fixed: a joining player's panicked squad could stay panicked for many turns.
+- Fixed: a panicked squad now runs from the nearest enemy before it recovers.
+- Fixed: a rally that ends a panic now returns the squad's action points for every player.
+- Fixed: PASS TURN by a joining player could leave the other player waiting on an hourglass.
 
 ## What's new in v5.3.1
 Requires MENACE v0.7.18. Everyone in the session must update.

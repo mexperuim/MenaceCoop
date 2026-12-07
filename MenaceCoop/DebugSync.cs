@@ -250,6 +250,25 @@ internal static class DebugSync
                     Plugin.Logger.LogInfo($"[DEBUG] spawn '{a[1]}' as {fac} at ({a[2]},{a[3]}): {(ok ? "OK" : "REFUSED by engine")}");
                     break;
                 }
+                // "building|template|x|y|hp" (#82 test): a NEW structure, the way the
+                // map generator makes one -- ctor, Create on the tile, register it.
+                case "building" when a.Length == 5 && tm != null:
+                {
+                    var tmpl = FindTemplate(a[1]);
+                    var tile = Replication.GetTileAt(int.Parse(a[2]), int.Parse(a[3]));
+                    if (tmpl == null || tile == null) { Plugin.Logger.LogWarning($"[DEBUG] building: template '{a[1]}' or tile missing here"); break; }
+                    string step = "ctor";
+                    try
+                    {
+                        var s = new Structure();
+                        step = "Create"; s.Create(tmpl, tile, 0, int.Parse(a[4]));
+                        step = "AddStructure"; tm.AddStructure(s);
+                        ok = true;
+                        Plugin.Logger.LogInfo($"[DEBUG] building '{a[1]}' at ({a[2]},{a[3]}): OK -- container={s.IsContainerForEntities()} hp={s.GetHitpoints()} tileHasStructure={tile.HasStructure()}");
+                    }
+                    catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] building: {step} threw {e.GetType().Name}: {e.Message}"); }
+                    break;
+                }
                 case "kill" when a.Length == 3 && tm != null:
                 {
                     var tile = Replication.GetTileAt(int.Parse(a[1]), int.Parse(a[2]));
@@ -1212,10 +1231,117 @@ internal static class DebugSync
         Plugin.Logger.LogInfo($"[DEBUG] scenario prout: round {r}, no squad of ours to break");
     }
 
+    // "gpanic" (Nexus "Panic"): at round 3 the host breaks a squad a CLIENT owns,
+    // the way an enemy hit the host decided does it: the host's own copy drops to
+    // morale 0 and the owner gets the hit's "esup" with morale 0. The owner's log
+    // must show "[FLEE] ... panicked -- runs from" and then "ended its turn through
+    // the engine (morale recovery); now faction 1" in the same round.
+    private static bool _gpanicDone;
+    private static void GuestPanicScenario(TacticalManager tm)
+    {
+        if (_gpanicDone) return;
+        int r;
+        try { r = tm.GetRound(); } catch { return; }
+        if (r < 3) return;
+        try { if (tm.GetActiveFactionID() != tm.GetPlayerFaction().GetIndex()) return; } catch { return; }
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            try
+            {
+                if (a == null || a.IsDying() || !Ownership.IsKnownPlayerUnit(a) || Ownership.IsLocal(a)) continue;
+                if (ContainerSync.IsContained(a) || a.GetMorale() <= 1f) continue;
+                string n = DesyncDetector.TemplateNameOf(a);
+                if (!n.StartsWith("player_squad.")) continue;
+                _gpanicDone = true;
+                float before = a.GetMorale();
+                bool prev = Replication.ApplyingRemote;
+                Replication.ApplyingRemote = true;
+                try { a.SetMorale(0f); } finally { Replication.ApplyingRemote = prev; }
+                var p = a.GetLastTile()?.GetTilePos();
+                var msg = new CoopMsg { T = "esup", AX = p?.x ?? -1, AY = p?.y ?? -1, Prm = (int)Math.Round(a.GetSuppression()), Seed = 0 };
+                Replication.StampIds(msg, a, isOrder: false);
+                CoopNet.Send(msg);
+                Plugin.Logger.LogInfo($"[DEBUG] scenario gpanic: broke seat {Ownership.OwnerOf(a)}'s '{n}' (round {r}) as an enemy hit would: morale {before:F0} -> 0, here state={a.GetMoraleState()} faction={a.GetFactionID()}");
+                return;
+            }
+            catch { }
+        }
+    }
+
+    // "pass" (BUGS #72): in rounds 2-5 every player, once per round, presses PASS
+    // TURN as soon as it holds control after one of its own units has ended this
+    // round -- the player repro ("pass back so the other player moves again").
+    // Watch for the hourglass: [WATCHDOG], and "Host passed the turn" / "Left AI
+    // faction N to follow the host".
+    private static int _passRound = -1;
+    private static void PassScenario(TacticalManager tm)
+    {
+        int r;
+        try { r = tm.GetRound(); } catch { return; }
+        if (r < 2 || r > 5 || r == _passRound || !OurPlayerPhase(tm)) return;
+        int ended = 0, left = 0;
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            try
+            {
+                if (a == null || a.IsDying() || !Ownership.IsKnownPlayerUnit(a) || !Ownership.IsLocal(a)) continue;
+                if (a.IsTurnDone()) ended++; else left++;
+            }
+            catch { }
+        }
+        if (ended == 0 || left == 0) return;
+        _passRound = r;
+        Plugin.Logger.LogInfo($"[DEBUG] scenario pass: round {r}, {ended} of ours ended, {left} left -- pressing PASS TURN");
+        TurnControl.RequestPassTurn();
+    }
+
+    // "defect" (#84 module damage, #85 status effects): in round 2 the GUEST, in
+    // its own player phase and holding its action lock, has the engine roll a
+    // defect on the nearest enemy vehicle (ApplyRandomDamageEffect, guest unit as
+    // the attacker) -- what its RPG hit does. Every log must then show the same
+    // DamageEffect: guest "[EFX] ... here -> partner", host "(partner's)".
+    private static bool _defectDone;
+    private static void DefectScenario(TacticalManager tm)
+    {
+        if (_defectDone) return;
+        int r;
+        try { r = tm.GetRound(); } catch { return; }
+        if (r < 2 || !OurPlayerPhase(tm)) return;
+        Actor shooter = null, target = null;
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            try
+            {
+                if (a == null || a.IsDying()) continue;
+                if (shooter == null && Ownership.IsKnownPlayerUnit(a) && Ownership.IsLocal(a)) shooter = a;
+                if (target == null && !Ownership.IsKnownPlayerUnit(a) && !a.IsAlliedWithPlayer()
+                    && a.GetItems()?.GetModularVehicle() != null) target = a;
+                string n = DesyncDetector.TemplateNameOf(a);
+                if (target == null && !Ownership.IsKnownPlayerUnit(a) && !a.IsAlliedWithPlayer()
+                    && (n.Contains("truck") || n.Contains("vehicle"))) target = a;
+            }
+            catch { }
+        }
+        if (shooter == null || target == null) return;
+        _defectDone = true;
+        Replication.AcquireActionLock();
+        try
+        {
+            target.ApplyRandomDamageEffect(1f, shooter, null);
+            Plugin.Logger.LogInfo($"[DEBUG] scenario defect: '{DesyncDetector.TemplateNameOf(shooter)}' rolled a defect on '{DesyncDetector.TemplateNameOf(target)}' (round {r}, lock mine={Replication.LockHeldByMe})");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario defect threw {e.GetType().Name}: {e.Message}"); }
+    }
+
     internal static void HarnessScript(TacticalManager tm)
     {
         if (LocalOn && Has("prout") && tm != null && CoopNet.Connected && CoopNet.Mode == CoopMode.Host) PlayerRoutScenario(tm);
-        BugProbes.TickFleeing(tm);
+        if (LocalOn && Has("gpanic") && tm != null && CoopNet.Connected && CoopNet.Mode == CoopMode.Host) GuestPanicScenario(tm);
+        VehicleSlotProbe.LogTacticalOnce(tm);
+        if (LocalOn && Has("pass") && tm != null && CoopNet.Connected) PassScenario(tm);
+        if (LocalOn && tm != null) SpawnScenarios.Tick(tm);
+        if (LocalOn && Has("defect") && tm != null && CoopNet.Connected && CoopNet.Mode != CoopMode.Host) DefectScenario(tm);
+
         // "dronegrant": grant the drone skills only and let the AutoCombat brain
         // deploy and command them (user, 2026-09-27: drive drones like a player).
         if (LocalOn && (Has("drones") || Has("dronegrant")) && tm != null && CoopNet.Connected) DroneScenario(tm);
@@ -1364,6 +1490,7 @@ internal static class DebugSync
             return;
         }
         _hostStep = 1;
+        if (Has("collapse")) { DestroyOccupiedStructure(tm); return; }
         if (Has("structure")) { DestroyStructureNearUs(tm); return; }
         if (!Has("revive")) return;
 
@@ -1417,6 +1544,32 @@ internal static class DebugSync
         if (best == null) { Plugin.Logger.LogWarning($"[DEBUG] scenario: no living structure among {n} -- structure relay not exercised"); return; }
         Plugin.Logger.LogInfo($"[DEBUG] scenario: destroying structure '{StructureSync.Name(best)}' at ({bestP.x},{bestP.y}), {bestD} tiles from our nearest unit, {n} on the map -- locally; the guest must learn it from the relay");
         try { best.Die(false); } catch (Exception e) { Plugin.Logger.LogWarning("[DEBUG] scenario: structure Die threw " + e.Message); }
+    }
+
+    // "collapse" (#82): the host destroys a structure with a unit INSIDE, locally,
+    // as an enemy shot would. The garrison's fate must be the same on every
+    // machine: same deaths ([KILL]/ROSTER), no hash difference, bodies left.
+    private static void DestroyOccupiedStructure(TacticalManager tm)
+    {
+        var list = tm.m_Structures;
+        int n = list?.Count ?? 0;
+        for (int i = 0; i < n; i++)
+        {
+            var st = list[i];
+            try
+            {
+                if (st == null || !st.IsAlive()) continue;
+                var inside = st.GetContainedEntity()?.TryCast<Actor>();
+                if (inside == null || inside.IsDying()) continue;
+                var q = st.GetTile()?.GetTilePos();
+                Plugin.Logger.LogInfo($"[DEBUG] scenario collapse: destroying '{StructureSync.Name(st)}' at ({q?.x},{q?.y}) with '{DesyncDetector.TemplateNameOf(inside)}' inside (living={inside.GetElements()?.Count ?? -1}) -- locally");
+                st.Die(false);
+                Plugin.Logger.LogInfo($"[DEBUG] scenario collapse: after -- '{DesyncDetector.TemplateNameOf(inside)}' dying={inside.IsDying()} living={inside.GetElements()?.Count ?? -1} contained={ContainerSync.IsContained(inside)}");
+                return;
+            }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario collapse threw {e.GetType().Name}: {e.Message}"); return; }
+        }
+        Plugin.Logger.LogWarning($"[DEBUG] scenario collapse: no occupied structure among {n}");
     }
 
     private static Tile FreeTileNear(int x, int y, int r)
