@@ -46,10 +46,15 @@ if (-not $From) {
 $taken = (Get-Item $From).CreationTime
 Write-Host "Restoring from $From (taken $taken)"
 
+# Another chat's rig (or the user) writing autosaves right now? Then a new
+# auto_* may be theirs, not ours: skip the sweep (2026-12-09, two chats' sweeps
+# deleted each other's autosaves).
+$others = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -notmatch '\\MenaceM[1-4]\\Menace\.exe$' })
+if ($others.Count -gt 0) { Write-Host "  other MENACE running ($(($others | ForEach-Object { Split-Path (Split-Path $_.Path) -Leaf }) -join ', ')) -- new autosaves left alone" -ForegroundColor DarkYellow }
 foreach ($f in Get-ChildItem $saves -File) {
     if (Test-Path (Join-Path $From $f.Name)) { continue }
     $isAuto = $f.Name -match '^auto_.*\.(save|jpg)$' -or $f.Name -eq 'latest.jpg'
-    if ($isAuto -and $f.LastWriteTime -ge $taken) { Remove-Item $f.FullName -Force; Write-Host "  removed $($f.Name)" }
+    if ($isAuto -and $f.LastWriteTime -ge $taken -and $others.Count -eq 0) { Remove-Item $f.FullName -Force; Write-Host "  removed $($f.Name)" }
     else { Write-Host "  left alone (not clearly the run's): $($f.Name)" -ForegroundColor DarkYellow }
 }
 foreach ($b in Get-ChildItem $From -File) {

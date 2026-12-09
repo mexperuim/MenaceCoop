@@ -78,6 +78,7 @@ public class CoopRunner : MonoBehaviour
 
         CoopNet.PumpSteam();
         SteamLobby.Tick();
+        LegacySaveNotice.Tick();
 
 #if COOP_DEVTOOLS
         while (NetLag.TryNext(out var msg))   // dev: optional simulated slow link

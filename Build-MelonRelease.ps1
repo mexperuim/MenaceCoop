@@ -20,8 +20,10 @@ $m = Select-String -Path "$root\MenaceCoopMelon\MelonEntry.cs" -Pattern 'PluginV
 if (-not $m) { throw "Could not read PluginVersion from MelonEntry.cs" }
 $ver = $m.Matches[0].Groups[1].Value
 
-if (Get-Process Menace -ErrorAction SilentlyContinue) {
-    throw "MENACE is running -- the DLL is locked and the build would silently ship the OLD one."
+# Only a game that loads OUR dll locks it: the co-op rigs (the build deploys there).
+# Other chats' rigs (MenaceA1, MenaceMO1, ...) run all day and lock nothing of ours.
+if (Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\(MenaceM[1-4]|Menace2)\\Menace\.exe$' }) {
+    throw "A co-op rig is running -- the DLL is locked and the build would silently ship the OLD one."
 }
 
 . "$PSScriptRoot\tools\RigPaths.ps1"   # Get-Dotnet: a dotnet that has an SDK

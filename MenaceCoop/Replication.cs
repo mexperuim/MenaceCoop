@@ -5440,9 +5440,10 @@ internal static class ReplicationPatches
     // can be told to start the identical one after its sync load.
     [HarmonyPatch(typeof(MissionPrepUIScreen), nameof(MissionPrepUIScreen.StartMission))]
     [HarmonyPrefix]
-    private static void CaptureMissionLaunch(MissionPrepUIScreen __instance)
+    private static void CaptureMissionLaunch()
     {
-        var mission = __instance.GetMission();
+        // v0.8.0: StartMission is static -- no __instance; read the open prep screen.
+        var mission = UiAutopilot.TopScreenAs<MissionPrepUIScreen>()?.GetMission();
         if (mission == null) return;
         // Hosting alone (#57): remember the launch so a mid-battle join can rebuild it.
         if (!CoopNet.Connected)

@@ -135,6 +135,32 @@ Dev builds only (`COOP_DEVTOOLS`); a release build does not contain it.
 
 ---
 
+## 2a. Focused tests and the regression battery (launch arguments)
+
+One test = one short command line, as in the DD and OGSR co-op mods. The mod reads
+`-coop_*` launch arguments (dev rigs only -- ignored without the `_CoopModDev`
+marker) and they override the cfg for that run:
+
+```powershell
+.\Run-Tests.ps1 -List            # the battery: smoke, pass, rally, gpanic, oci, strike, acid, mgburst, rejoin
+.\Run-Tests.ps1 smoke            # one test (the post-update check)
+.\Run-Tests.ps1 rally,oci -Lag   # several, over a 250+150 ms simulated link
+.\Run-Tests.ps1                  # all of them, one after another
+```
+
+Each test starts the rigs fresh with e.g. `Menace.exe -coop_host -coop_test rally
+-coop_rounds 4` / `Menace.exe -coop_guest 127.0.0.1 -coop_test rally`, waits on log
+state (every expected line seen on its machine, a failure line, the round cap,
+mission end, a game exiting), then kills the rigs. PASS needs every expected line
+plus `[PATCHES] OK` on both. Logs and `summary.txt` go to `_runs/tests-<stamp>/`;
+saves are backed up and restored around the battery (section 5).
+
+Arguments: `-coop_host`, `-coop_guest [addr]`, `-coop_port N`, `-coop_name X`,
+`-coop_password X`, `-coop_test a,b` (scenario; turns on autoplay + synced debug),
+`-coop_rounds N`, `-coop_players N`, `-coop_lag ms[,jitter]`, `-coop_loop`.
+A new test = one entry in `$Catalog` in `Run-Tests.ps1` (scenario + the lines that
+prove it on host and guest).
+
 ## 3. Reading a run
 
 Each rig writes `<rig>\MelonLoader\Latest.log` (previous runs in `MelonLoader\Logs\`).
