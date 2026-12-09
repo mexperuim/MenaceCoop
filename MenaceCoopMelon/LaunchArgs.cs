@@ -100,3 +100,31 @@ internal static class LaunchArgs
 
     private static void Note(string s) => Summary = Summary.Length == 0 ? s : Summary + ", " + s;
 }
+
+// Every save a test run writes is named in its log, so Run-Tests.ps1 can remove
+// exactly those files afterwards. The Saves folder is shared with the user and
+// other chats' rigs; "newer than the backup" cannot tell whose a file is.
+[HarmonyLib.HarmonyPatch]
+internal static class TestSaveLogPatches
+{
+    [HarmonyLib.HarmonyPatch(typeof(Il2CppMenace.Strategy.SaveSystem), nameof(Il2CppMenace.Strategy.SaveSystem.Save))]
+    [HarmonyLib.HarmonyPostfix]
+    private static void AfterSave(string _filePath)
+    {
+        if (LaunchArgs.Summary.Length == 0) return;   // test runs only
+        try
+        {
+            string name = System.IO.Path.GetFileName(_filePath ?? "");
+            if (name.Length == 0)
+            {
+                // Autosaves pass no path; the game names the file. It is the newest one.
+                var dir = new System.IO.DirectoryInfo(System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "Saves"));
+                System.IO.FileInfo newest = null;
+                foreach (var f in dir.GetFiles("*.save")) if (newest == null || f.LastWriteTimeUtc > newest.LastWriteTimeUtc) newest = f;
+                if (newest != null && (System.DateTime.UtcNow - newest.LastWriteTimeUtc).TotalSeconds < 10) name = newest.Name;
+            }
+            Plugin.Logger.LogInfo($"[SAVEFILE] wrote {name}");
+        }
+        catch { }
+    }
+}

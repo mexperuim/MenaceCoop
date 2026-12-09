@@ -109,6 +109,7 @@ function Wait-Ready($rig) {
 
 # ---- run ------------------------------------------------------------------------
 $results = @()
+$ourSaves = @()   # files our games wrote ([SAVEFILE] lines), removed at the end
 foreach ($name in $Tests) {
     $t = $Catalog[$name]
     Write-Host "`n=== $name : $($t.Note)" -ForegroundColor Cyan
@@ -156,12 +157,21 @@ foreach ($name in $Tests) {
     Stop-Rigs
     Copy-Item (Join-Path $rigs[0] "MelonLoader\Latest.log") "$dir\m1.log" -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $rigs[1] "MelonLoader\Latest.log") "$dir\m2.log" -ErrorAction SilentlyContinue
+    foreach ($m in [regex]::Matches((Read-Log "$dir\m1.log") + "`n" + (Read-Log "$dir\m2.log"), '\[SAVEFILE\] wrote (\S+)')) { $ourSaves += $m.Groups[1].Value }
     $secs = [int]((Get-Date) - $start).TotalSeconds
     $results += [pscustomobject]@{ Test = $name; Result = $verdict; Seconds = $secs; Why = ($why -join '; ') }
     Write-Host ("{0} {1} ({2}s) {3}" -f $verdict, $name, $secs, ($why -join '; ')) -ForegroundColor $(if ($verdict -eq "PASS") { "Green" } else { "Red" })
 }
 
 # ---- restore saves + summary ------------------------------------------------------
+# Remove the mission autosaves our own games wrote (named in their logs), unless the
+# backup holds a file of that name (then the restore below puts the original back).
+foreach ($n in ($ourSaves | Where-Object { $_ -match '^auto_' } | Sort-Object -Unique)) {
+    foreach ($f in @($n, [IO.Path]::ChangeExtension($n, ".jpg"))) {
+        $p = Join-Path $savesDir $f
+        if ((Test-Path $p) -and -not ($saveBackup -and (Test-Path (Join-Path $saveBackup $f)))) { Remove-Item $p -Force; Write-Host "  removed our $f" }
+    }
+}
 if ($saveBackup) { & (Join-Path $PSScriptRoot "tools/Test-Saves.ps1") -Restore -From $saveBackup | Out-Host }  # stopped early? tools\Test-Saves.ps1 -Restore
 $summary = $results | Format-Table -AutoSize -Wrap | Out-String -Width 220
 $summary | Set-Content (Join-Path $outRoot "summary.txt") -Encoding utf8
