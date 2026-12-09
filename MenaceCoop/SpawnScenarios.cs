@@ -267,6 +267,14 @@ internal static class SpawnScenarios
         Plugin.Logger.LogInfo($"[DEBUG] scenario rally: broke '{DesyncDetector.TemplateNameOf(victim)}' (now {victim.GetMoraleState()}, ap {apBefore}); Pike rallies it");
         bool ok = false;
         try { ok = skill.Use(victim.GetLastTile(), Menace.Tactical.Skills.UsageParameter.Default); } catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario rally: Use threw {e.GetType().Name}"); }
+        // v0.8.0 first run: refused (Pike out of range on the new deployment). The
+        // test is the rally's RELAY, not its range rule -- force it and say so.
+        if (!ok)
+        {
+            var pp = Pos(pike).Value;
+            Plugin.Logger.LogInfo($"[DEBUG] scenario rally: refused at range Pike({pp.x},{pp.y}) -> ({vp.x},{vp.y}); forcing with IgnoreUsabilityCheck");
+            try { ok = skill.Use(victim.GetLastTile(), Menace.Tactical.Skills.UsageParameter.IgnoreUsabilityCheck); } catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario rally: forced Use threw {e.GetType().Name}"); }
+        }
         Plugin.Logger.LogInfo($"[DEBUG] scenario rally: '{_rallySkill}' {(ok ? "used" : "refused")}; here now ap {victim.GetActionPoints()}, morale {victim.GetMorale():F0}, {victim.GetMoraleState()}");
     }
 

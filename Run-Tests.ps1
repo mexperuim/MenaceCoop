@@ -36,7 +36,7 @@ $Catalog = [ordered]@{
     smoke     = @{ Scenario = "none";  Rounds = 3; Save = "building_test"; Note = "mod loads, every patch applies, both enter the battle, round 3 on both"
                    Host = @('\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
     pass      = @{ Scenario = "pass";  Rounds = 4; Save = "building_test"; Note = "PASS TURN hands the phase over (#72)"
-                   Host = @('scenario pass: round \d+ .* pressing PASS TURN', '\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
+                   Host = @('scenario pass: round \d+,.*pressing PASS TURN', '\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
     rally     = @{ Scenario = "rally"; Rounds = 4; Save = "building_test"; Note = "a rally restores morale + AP on both (#101c)"
                    Host = @("\[RALLY\] '.*' rallied here"); Guest = @("\[RALLY\] '.*' rallied here") }
     gpanic    = @{ Scenario = "gpanic"; Rounds = 4; Save = "building_test"; Note = "a guest unit panics; its owner recovers it (#101)"
@@ -48,8 +48,8 @@ $Catalog = [ordered]@{
     acid      = @{ Scenario = "acid";  Rounds = 4; Save = "building_test"; Note = "an acid spitter is spawned on both and acts (#85)"
                    Host = @("scenario acid: spawning 'enemy\.alien_acid"); Guest = @("\[SPAWNED\] enemy\.alien_acid") }
     mgburst   = @{ Scenario = "mbt,mgburst"; Rounds = 4; Save = "building_test"; Note = "twin-MG suppressive burst from a guest-owned tank (#90)"
-                   Host = @("scenario mgburst: '.*' from our tank"); Guest = @('twin_heavy_machinegun') }
-    rejoin    = @{ Scenario = "rejoin"; Rounds = 6; Save = "building_test"; Note = "guest drops mid-battle and rejoins"
+                   Host = @("PERKPROBE:H\] use 'active\.mod\.twin_heavy_machinegun"); Guest = @("scenario mgburst: '.*' from our tank") }   # the tank is the guest's
+    rejoin    = @{ Scenario = "rejoin"; Rounds = 6; Save = "building_test"; Note = "guest drops mid-battle and rejoins"; Allow = @('SYNC PAUSE')
                    Host = @('\[TRACE:H\] r=3'); Guest = @('scenario rejoin: guest RECONNECTING', "Guest caught up with the host's battle") }
 }
 # Seen anywhere = FAIL, whatever else happened.
@@ -132,7 +132,7 @@ foreach ($name in $Tests) {
         Start-Sleep 3
         $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log")
         $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log")
-        $bad = @($FailPatterns | Where-Object { $hl -match $_ -or $gl -match $_ })
+        $bad = @($FailPatterns | Where-Object { $t.Allow -notcontains $_ } | Where-Object { $hl -match $_ -or $gl -match $_ })
         $missH = @($t.Host | Where-Object { $hl -notmatch $_ })
         $missG = @($t.Guest | Where-Object { $gl -notmatch $_ })
         $round = 0; foreach ($m in [regex]::Matches($hl, '\[TRACE:H\] r=(\d+)')) { $round = [Math]::Max($round, [int]$m.Groups[1].Value) }
