@@ -27,6 +27,9 @@
 !/Shared/
 !/.vscode/
 !/.github/
+!/SECURITY.md
+!/THIRD_PARTY_NOTICES.md
+!/.gitleaks.toml
 
 # Build output
 bin/

@@ -1,0 +1,93 @@
+name: checks
+
+# The mod builds against the game's own assemblies, which cannot be published, so CI
+# does not compile it (CodeQL reads the C# without building). It checks the history
+# for secrets, the scripts for syntax errors, and every published release zip.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'   # weekly: rescan the latest release with fresh malware definitions
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the secret scan reads the whole history
+
+      - name: Secret scan (gitleaks)
+        shell: pwsh
+        run: |
+          $v = '8.30.1'
+          $base = "https://github.com/gitleaks/gitleaks/releases/download/v$v"
+          Invoke-WebRequest "$base/gitleaks_${v}_windows_x64.zip" -OutFile gl.zip
+          Invoke-WebRequest "$base/gitleaks_${v}_checksums.txt" -OutFile gl.txt
+          $want = (Select-String "gitleaks_${v}_windows_x64.zip" gl.txt).Line.Split(' ')[0]
+          if ((Get-FileHash gl.zip -Algorithm SHA256).Hash -ne $want.ToUpper()) { throw 'gitleaks checksum mismatch' }
+          Expand-Archive gl.zip -DestinationPath "$env:RUNNER_TEMP\gl"
+          & "$env:RUNNER_TEMP\gl\gitleaks.exe" git . --config .gitleaks.toml --redact --no-banner
+          if ($LASTEXITCODE -ne 0) { throw 'gitleaks found a possible secret' }
+
+      - name: PowerShell scripts parse
+        shell: pwsh
+        run: |
+          $bad = 0
+          Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errs)
+            if ($errs) { $bad++; $errs | ForEach-Object { Write-Host "$($_.Extent.File):$($_.Extent.StartLineNumber) $($_.Message)" } }
+          }
+          if ($bad) { throw "$bad script(s) do not parse" }
+
+  release-zip:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - name: Download the latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern '*.zip' --dir rel
+          if (-not (Get-ChildItem rel -Filter *.zip)) { throw 'the latest release has no zip' }
+
+      - name: Release rules (no dev tools, nothing Nexus rejects)
+        shell: pwsh
+        run: |
+          foreach ($z in Get-ChildItem rel -Filter *.zip) {
+            $d = Join-Path rel ($z.BaseName); Expand-Archive $z.FullName -DestinationPath $d
+            $all = Get-ChildItem $d -Recurse -File
+            $nested  = $all | Where-Object Extension -in '.zip','.7z','.rar'
+            $scripts = $all | Where-Object Extension -in '.ps1','.bat','.cmd','.vbs','.js'
+            $loader  = $all | Where-Object Name -in 'version.dll','winhttp.dll','MelonLoader.dll'
+            if ($nested)  { throw "$($z.Name): nested archives $($nested.Name -join ', ')" }
+            if ($scripts) { throw "$($z.Name): scripts $($scripts.Name -join ', ')" }
+            if ($loader)  { throw "$($z.Name): bundles a loader $($loader.Name -join ', ')" }
+            foreach ($dll in $all | Where-Object Extension -eq '.dll') {
+              $text = [System.Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($dll.FullName)) +
+                      [System.Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($dll.FullName))
+              if ($text.Contains('[DEVTOOLS]')) { throw "$($dll.Name) in $($z.Name) contains dev tools" }
+            }
+            "$($z.Name): OK ($($all.Count) files)"
+          }
+
+      - name: Malware scan (Microsoft Defender)
+        shell: pwsh
+        run: |
+          $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $mp) { $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
+          & $mp -SignatureUpdate | Out-Host
+          & $mp -Scan -ScanType 3 -File "$PWD\rel" -DisableRemediation | Out-Host
+          if ($LASTEXITCODE -eq 2) { throw 'Defender flagged the release' }
+          if ($LASTEXITCODE -ne 0) { throw "Defender scan did not run (exit $LASTEXITCODE)" }
+          Get-ChildItem rel -Recurse -File | ForEach-Object { "sha256 $((Get-FileHash $_.FullName).Hash)  $($_.Name)" }
