@@ -45,3 +45,8 @@ and are not part of this repository.
 | `MenaceCoop/` | The mod: networking, order replication, sync and repair, UI |
 | `MenaceCoopMelon/` | MelonLoader entry point and the project file |
 | `Shared/` | Code shared with the author's other mods (patch report) |
+
+## Licence and security
+
+MIT — see [`LICENSE`](LICENSE); third-party components in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Found a security problem? Report it privately — see [`SECURITY.md`](SECURITY.md).

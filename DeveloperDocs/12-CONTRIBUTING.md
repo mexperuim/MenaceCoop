@@ -1,7 +1,7 @@
 # Contributing
 
 MenaceCoop is open source (MIT) and contributions are welcome. The repository is
-owned and maintained by @MichaelExperuim, who reviews and approves every change.
+owned and maintained by @mexperuim, who reviews and approves every change.
 
 ## How to contribute
 
