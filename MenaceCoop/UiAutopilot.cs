@@ -92,7 +92,13 @@ internal static class UiAutopilot
             var simple = dlg?.TryCast<SimpleDialog>();
             if (simple?.m_YesButton == null) return false;
 
-            Plugin.Logger.LogInfo("[UIAUTO] confirming dialog (Yes)");
+            string txt = ""; try { txt = simple.m_TextLabel?.text ?? ""; } catch { }
+            string yes = "", no = "";
+            try { yes = simple.m_YesButton.GetLabel()?.text ?? ""; } catch { }
+            try { no = simple.m_NoButton?.GetLabel()?.text ?? ""; } catch { }
+            // v0.8.0 legacy-save notice: Yes = NEW GAME. LegacySaveNotice answers CONTINUE.
+            if (LegacySaveNotice.IsLegacy("", txt)) { LegacySaveNotice.Pending = simple; return true; }
+            Plugin.Logger.LogInfo($"[UIAUTO] confirming dialog (Yes='{yes}', No='{no}'): '{txt}'");
             simple.m_YesButton.OnClicked(MouseButton.LeftMouse);
             return true;
         }
@@ -499,7 +505,7 @@ internal static class UiAutopilot
                 if (CoopNet.Mode == CoopMode.Host && DebugSync.Has("mbt")) VehicleSlotProbe.MbtSetup();
 #endif
                 if (selectScreen?.m_SelectedPoi != null
-                    && Press(selectScreen.m_PlanMissionButton, "PlanMission")) return;
+                    && Press(selectScreen.m_MissionDetailsWindow?.m_PlanMissionButton, "PlanMission")) return;
                 OpenFirstMissionDirectly();
                 return;
 
@@ -722,7 +728,7 @@ internal static class UiAutopilot
         catch (Exception e) { Plugin.Logger.LogWarning($"[UIAUTO] direct mission open failed: {e.Message}"); }
     }
 
-    private static T TopScreenAs<T>() where T : UIScreen
+    internal static T TopScreenAs<T>() where T : UIScreen
     {
         try
         {

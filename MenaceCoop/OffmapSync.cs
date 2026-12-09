@@ -13,7 +13,7 @@ namespace MenaceCoop;
 // operation together."
 //
 // That is exactly what the code did. A ship ability is an OffmapAbilityInstance
-// carrying its own m_RemainingUses, decremented by the engine's ConsumeUse().
+// carrying its own m_RemainingUses, decremented by the engine's ConsumeUse() (v0.8.0: ChangeRemainingUses(-1)).
 // It is strategy state (it has ProcessSaveState), so when the guest loads the
 // host's save both machines start with the same instances and the same counts --
 // and then each spends its own copy, because nothing ever crossed the wire. Two
@@ -116,7 +116,7 @@ internal static class OffmapSync
             }
 
             Applying = true;
-            try { inst.ConsumeUse(); }
+            try { inst.ChangeRemainingUses(-1); }
             finally { Applying = false; }
 
             Plugin.Logger.LogInfo($"[OCI] Partner spent '{m.Data}' (instance {m.Prm}) -- {inst.RemainingUses} use(s) left here");
@@ -138,10 +138,15 @@ internal static class OffmapPatches
 {
     // Postfix: the count has already gone down, so RemainingUses in the log is
     // the value the player can see, and a refused/failed use never reaches here.
-    [HarmonyPatch(typeof(OffmapAbilityInstance), nameof(OffmapAbilityInstance.ConsumeUse))]
+    //
+    // v0.8.0 removed ConsumeUse(): a spend is now ChangeRemainingUses(-1). The same
+    // method also applies campaign effects (ChangeOffmapAbilityUsesEffect) on the
+    // strategy layer -- those travel with the save, so only a battle spend is relayed.
+    [HarmonyPatch(typeof(OffmapAbilityInstance), nameof(OffmapAbilityInstance.ChangeRemainingUses))]
     [HarmonyPostfix]
-    private static void AfterConsumeUse(OffmapAbilityInstance __instance)
+    private static void AfterChangeUses(OffmapAbilityInstance __instance, int _change)
     {
+        if (_change != -1 || Menace.Tactical.TacticalManager.Get() == null) return;
         OffmapSync.BroadcastUse(__instance);
     }
 }
@@ -353,10 +358,11 @@ internal static class OffmapStrikePatches
     private static void BeforeExecute(OffmapAbilityAction __instance, Il2CppMenace.Tactical.Tile _currentTile)
         => OffmapStrikeSync.Broadcast(__instance, _currentTile);
 
-    // The replay never spends: the sender's own ConsumeUse is relayed as "ociuse".
-    [HarmonyPatch(typeof(OffmapAbilityInstance), nameof(OffmapAbilityInstance.ConsumeUse))]
+    // The replay never spends: the sender's own spend is relayed as "ociuse".
+    // v0.8.0: a spend is ChangeRemainingUses(-1); only spends are skipped.
+    [HarmonyPatch(typeof(OffmapAbilityInstance), nameof(OffmapAbilityInstance.ChangeRemainingUses))]
     [HarmonyPrefix]
-    private static bool SkipConsumeWhileReplaying() => !OffmapStrikeSync.Replaying;
+    private static bool SkipConsumeWhileReplaying(int _change) => !(OffmapStrikeSync.Replaying && _change < 0);
 
     // Probe: where a delayed strike is actually scheduled (the zone the partner
     // must also see).

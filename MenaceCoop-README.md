@@ -1,9 +1,15 @@
-﻿# MenaceCoop v5.3.2 (MelonLoader)
+﻿# MenaceCoop v5.4.0 (MelonLoader)
 
-Co-op for 2 to 4 players in MENACE (requires game v0.7.18 or later). One player hosts,
+Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.4.0
+Requires MENACE v0.8.0. Everyone in the session must update.
+- Fixed: co-op on game v0.8.0 (mission start, shared ship support uses).
+- Fixed: with an older campaign, a joining player now continues through the game's new
+  "legacy savegame" notice automatically instead of being offered a new game.
 
 ## What's new in v5.3.2
 Requires MENACE v0.7.18. Everyone in the session must update.

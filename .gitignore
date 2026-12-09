@@ -11,6 +11,7 @@
 !/DeveloperDocs/
 !/tools/
 !/Launch-MelonCoopTest.ps1
+!/Run-Tests.ps1
 !/Build-MelonRelease.ps1
 # The harness's starting campaigns (only the three it uses).
 !/testsave/

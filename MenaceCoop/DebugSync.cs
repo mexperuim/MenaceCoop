@@ -501,7 +501,7 @@ internal static class DebugSync
             var inst = list[i];
             if (inst == null || inst.RemainingUses <= 0) continue;
             Plugin.Logger.LogInfo($"[DEBUG] scenario oci ({who}): spending '{inst.TemplateId}' (instance {inst.InstanceId}, {inst.RemainingUses} left before)");
-            inst.ConsumeUse();
+            inst.ChangeRemainingUses(-1);
             return;
         }
         Plugin.Logger.LogWarning($"[DEBUG] scenario oci ({who}): nothing with uses left ({list.Count} abilities)");

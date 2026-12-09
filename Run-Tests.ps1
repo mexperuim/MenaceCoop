@@ -1,0 +1,170 @@
+<#
+MenaceCoop focused tests + regression battery, driven by small LAUNCH ARGUMENTS
+(MenaceCoopMelon\LaunchArgs.cs), the way the DD and OGSR co-op mods do it.
+
+    .\Run-Tests.ps1                    # the whole battery, one test after another
+    .\Run-Tests.ps1 smoke              # one test
+    .\Run-Tests.ps1 rally,oci -Lag     # these, over a simulated 250+150 ms link
+    .\Run-Tests.ps1 -List
+
+Each test starts the rigs fresh (host MenaceM1, guest MenaceM2[, M3..]) with e.g.
+    Menace.exe -coop_host  -coop_test rally -coop_rounds 4 ...
+    Menace.exe -coop_guest -coop_test rally ...
+waits on LOG STATE (every expected line seen on its machine, a failure line, the
+round cap, the mission ending, or a game exiting), then kills the rigs. The
+watchdog (-WatchdogMin, max 10) only reports a run that never got there; it is
+not a pass condition. Logs: _runs\tests-<date>\<test>\m1.log, m2.log ...
+Summary: _runs\tests-<date>\summary.txt. Exit code 0 = all PASS.
+
+The shared Saves folder is backed up before the battery and restored after it
+(tools\Test-Saves.ps1; DeveloperDocs/06-TESTING.md section 5).
+#>
+param(
+    [Parameter(Position = 0)][string[]]$Tests = @(),
+    [switch]$List,
+    [switch]$Lag,                 # 250+150 ms simulated link on every machine (dev build)
+    [int]$WatchdogMin = 10,
+    [switch]$Force                # close a running Menace / Menace2 (someone may be playing!)
+)
+$ErrorActionPreference = "Stop"
+. "$PSScriptRoot\tools\RigPaths.ps1"
+
+# ---- the battery --------------------------------------------------------------
+# Scenario = -coop_test value. Host/Guest = regexes that must ALL appear in that
+# machine's log. Rounds = -coop_rounds cap (the run also ends there).
+$Catalog = [ordered]@{
+    smoke     = @{ Scenario = "none";  Rounds = 3; Save = "building_test"; Note = "mod loads, every patch applies, both enter the battle, round 3 on both"
+                   Host = @('\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
+    pass      = @{ Scenario = "pass";  Rounds = 4; Save = "building_test"; Note = "PASS TURN hands the phase over (#72)"
+                   Host = @('scenario pass: round \d+ .* pressing PASS TURN', '\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
+    rally     = @{ Scenario = "rally"; Rounds = 4; Save = "building_test"; Note = "a rally restores morale + AP on both (#101c)"
+                   Host = @("\[RALLY\] '.*' rallied here"); Guest = @("\[RALLY\] '.*' rallied here") }
+    gpanic    = @{ Scenario = "gpanic"; Rounds = 4; Save = "building_test"; Note = "a guest unit panics; its owner recovers it (#101)"
+                   Host = @('scenario gpanic: broke seat'); Guest = @('\[TRACE:G\] r=3') }
+    oci       = @{ Scenario = "oci";   Rounds = 4; Save = "building_test"; Note = "ship-support budget spent on one side is charged on the other (v0.8.0 ChangeRemainingUses)"
+                   Host = @("scenario oci \(host\): spending", "\[OCI\] Partner spent"); Guest = @("\[OCI\] Partner spent") }
+    strike    = @{ Scenario = "strike"; Rounds = 4; Save = "building_test"; Note = "a ship-support strike is replayed on the partner"
+                   Host = @('scenario strike \(host\): after .*: uses \d+ -> \d+'); Guest = @("\[OCI\] Replayed partner's") }
+    acid      = @{ Scenario = "acid";  Rounds = 4; Save = "building_test"; Note = "an acid spitter is spawned on both and acts (#85)"
+                   Host = @("scenario acid: spawning 'enemy\.alien_acid"); Guest = @("\[SPAWNED\] enemy\.alien_acid") }
+    mgburst   = @{ Scenario = "mbt,mgburst"; Rounds = 4; Save = "building_test"; Note = "twin-MG suppressive burst from a guest-owned tank (#90)"
+                   Host = @("scenario mgburst: '.*' from our tank"); Guest = @('twin_heavy_machinegun') }
+    rejoin    = @{ Scenario = "rejoin"; Rounds = 6; Save = "building_test"; Note = "guest drops mid-battle and rejoins"
+                   Host = @('\[TRACE:H\] r=3'); Guest = @('scenario rejoin: guest RECONNECTING', "Guest caught up with the host's battle") }
+}
+# Seen anywhere = FAIL, whatever else happened.
+$FailPatterns = @(
+    'MissingMethodException', 'Method not found', 'MissingFieldException', 'TypeLoadException', 'EntryPointNotFound',
+    'NOT APPLIED', 'DID NOT APPLY', 'patch report could not complete', '\[TICK\] ', 'SYNC PAUSE', 'never resolved'
+)
+# The run is over (judge it now) once any of these appear on the host.
+$EndPatterns = @('Mission finished', 'abandon')
+
+if ($List) {
+    $Catalog.GetEnumerator() | ForEach-Object { "{0,-9} {1}" -f $_.Key, $_.Value.Note }
+    return
+}
+if ($Tests.Count -eq 0) { $Tests = @($Catalog.Keys) }
+$Tests = @($Tests | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+foreach ($t in $Tests) { if (-not $Catalog.Contains($t)) { throw "Unknown test '$t' (-List shows them)" } }
+$WatchdogMin = [Math]::Min($WatchdogMin, 10)
+
+# ---- preflight ------------------------------------------------------------------
+$rigs = @(1, 2) | ForEach-Object { Get-RigPath $_ }
+foreach ($r in $rigs) { if (-not (Test-Path "$r\Menace.exe")) { throw "No rig at $r (tools\New-Rig.ps1)" } }
+if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running -- no mods would load." }
+$users = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\(Menace|Menace2)\\Menace\.exe$' })
+if ($users.Count -gt 0) {
+    if (-not $Force) { throw "Menace is running from the main install (someone may be playing). Close it or pass -Force." }
+    $users | Stop-Process -Force
+}
+$coopPort = 27555
+$reserved = @(netsh int ipv4 show excludedportrange protocol=tcp |
+    ForEach-Object { if ($_ -match '^\s*(\d+)\s+(\d+)') { ,@([int]$Matches[1], [int]$Matches[2]) } })
+while ($reserved | Where-Object { $coopPort -ge $_[0] -and $coopPort -le $_[1] }) { $coopPort++ }
+
+$savesDir = "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace\Saves"
+$stamp = Get-Date -Format "yyyy-MM-dd-HHmmss"
+& (Join-Path $PSScriptRoot "tools/Test-Saves.ps1") -Backup | Out-Host
+$saveBackup = (Get-ChildItem (Join-Path $PSScriptRoot "_SaveBackups") -Directory -Filter "pre-run-*" | Sort-Object Name | Select-Object -Last 1).FullName
+$outRoot = Join-Path $PSScriptRoot "_runs\tests-$stamp"
+New-Item -ItemType Directory -Force $outRoot | Out-Null
+
+function Stop-Rigs { Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' } | Stop-Process -Force; Start-Sleep 2 }
+function Read-Log($p) {
+    if (-not (Test-Path $p)) { return "" }
+    $fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite')
+    try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+}
+function Start-Rig($rig, [string[]]$a) {
+    $screen = @("-screen-fullscreen", "0", "-screen-width", "960", "-screen-height", "540")
+    Start-Process (Join-Path $rig "Menace.exe") -WorkingDirectory $rig -ArgumentList ($screen + $a) | Out-Null
+}
+function Wait-Ready($rig) {
+    $log = Join-Path $rig "MelonLoader\Latest.log"
+    $until = (Get-Date).AddMinutes(5)
+    while ((Get-Date) -lt $until) { if ((Read-Log $log) -match 'loaded\. AutoMode=') { return $true }; Start-Sleep 2 }
+    return $false
+}
+
+# ---- run ------------------------------------------------------------------------
+$results = @()
+foreach ($name in $Tests) {
+    $t = $Catalog[$name]
+    Write-Host "`n=== $name : $($t.Note)" -ForegroundColor Cyan
+    Stop-Rigs
+    Copy-Item (Join-Path $PSScriptRoot "testsave\$($t.Save).save") (Join-Path $savesDir "coop_test.save") -Force
+    foreach ($r in $rigs) { Remove-Item (Join-Path $r "MelonLoader\Latest.log") -Force -ErrorAction SilentlyContinue }
+
+    $common = @("-coop_test", $t.Scenario, "-coop_rounds", "$($t.Rounds)", "-coop_players", "2",
+                "-coop_port", "$coopPort", "-coop_password", "rig-test-password")
+    if ($Lag) { $common += @("-coop_lag", "250,150") }
+    Start-Rig $rigs[0] (@("-coop_host", "-coop_name", "M1-host") + $common)
+    $verdict = $null; $why = @()
+    if (-not (Wait-Ready $rigs[0])) { $verdict = "FAIL"; $why += "host mod never reported loaded" }
+    else {
+        Start-Rig $rigs[1] (@("-coop_guest", "127.0.0.1", "-coop_name", "M2-guest") + $common)
+        if (-not (Wait-Ready $rigs[1])) { $verdict = "FAIL"; $why += "guest mod never reported loaded" }
+    }
+
+    $start = Get-Date
+    while (-not $verdict) {
+        Start-Sleep 3
+        $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log")
+        $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log")
+        $bad = @($FailPatterns | Where-Object { $hl -match $_ -or $gl -match $_ })
+        $missH = @($t.Host | Where-Object { $hl -notmatch $_ })
+        $missG = @($t.Guest | Where-Object { $gl -notmatch $_ })
+        $round = 0; foreach ($m in [regex]::Matches($hl, '\[TRACE:H\] r=(\d+)')) { $round = [Math]::Max($round, [int]$m.Groups[1].Value) }
+        $alive = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[12]\\' }).Count
+        $over = ($round -gt $t.Rounds) -or ($EndPatterns | Where-Object { $hl -match $_ }) -or ($alive -lt 2)
+        if ($bad.Count -gt 0) { $verdict = "FAIL"; $why += "failure line(s): $($bad -join ' | ')" }
+        elseif ($missH.Count + $missG.Count -eq 0) { $verdict = "PASS" }
+        elseif ($over -or ((Get-Date) - $start).TotalMinutes -gt $WatchdogMin) {
+            $verdict = "FAIL"
+            if ($alive -lt 2) { $why += "a game exited" }
+            elseif (-not $over) { $why += "watchdog: nothing decided in $WatchdogMin min (round $round)" }
+            else { $why += "run ended at round $round" }
+            if ($missH) { $why += "host never logged: $($missH -join ' | ')" }
+            if ($missG) { $why += "guest never logged: $($missG -join ' | ')" }
+        }
+    }
+    if ($hl -notmatch '\[PATCHES\] OK: all' -and $verdict -eq "PASS") { $verdict = "FAIL"; $why += "host has no [PATCHES] OK line" }
+    if ($gl -notmatch '\[PATCHES\] OK: all' -and $verdict -eq "PASS") { $verdict = "FAIL"; $why += "guest has no [PATCHES] OK line" }
+
+    $dir = Join-Path $outRoot $name; New-Item -ItemType Directory -Force $dir | Out-Null
+    Stop-Rigs
+    Copy-Item (Join-Path $rigs[0] "MelonLoader\Latest.log") "$dir\m1.log" -ErrorAction SilentlyContinue
+    Copy-Item (Join-Path $rigs[1] "MelonLoader\Latest.log") "$dir\m2.log" -ErrorAction SilentlyContinue
+    $secs = [int]((Get-Date) - $start).TotalSeconds
+    $results += [pscustomobject]@{ Test = $name; Result = $verdict; Seconds = $secs; Why = ($why -join '; ') }
+    Write-Host ("{0} {1} ({2}s) {3}" -f $verdict, $name, $secs, ($why -join '; ')) -ForegroundColor $(if ($verdict -eq "PASS") { "Green" } else { "Red" })
+}
+
+# ---- restore saves + summary ------------------------------------------------------
+if ($saveBackup) { & (Join-Path $PSScriptRoot "tools/Test-Saves.ps1") -Restore -From $saveBackup | Out-Host }  # stopped early? tools\Test-Saves.ps1 -Restore
+$summary = $results | Format-Table -AutoSize -Wrap | Out-String -Width 220
+$summary | Set-Content (Join-Path $outRoot "summary.txt") -Encoding utf8
+Write-Host $summary
+Write-Host "Logs: $outRoot"
+if (@($results | Where-Object { $_.Result -ne "PASS" }).Count -gt 0) { exit 1 } else { exit 0 }

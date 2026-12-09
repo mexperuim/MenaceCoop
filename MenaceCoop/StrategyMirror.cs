@@ -1090,7 +1090,7 @@ internal static class StrategyMirrorPatches
             for (int i = 0; open != null && i < open.Count; i++)
             {
                 var ms = open[i]?.TryCast<Menace.UI.Strategy.MissionSelectUIScreen>();
-                if (ms != null && (Inside(el, ms.m_AbortOperationButton) || Inside(el, ms.m_PlanMissionButton))) return true;
+                if (ms != null && (Inside(el, ms.m_MissionDetailsWindow?.m_AbortOperationButton) || Inside(el, ms.m_MissionDetailsWindow?.m_PlanMissionButton))) return true;
                 var os = open[i]?.TryCast<Menace.UI.Strategy.OperationSelectUIScreen>();
                 if (os != null && Inside(el, os.m_StartOperationButton)) return true;
             }

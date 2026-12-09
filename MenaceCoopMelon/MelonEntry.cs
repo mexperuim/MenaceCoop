@@ -43,7 +43,7 @@ public class Plugin : MelonMod
     // than restarted, so a version number never means two different things. The
     // BepInEx build stays frozen at 3.14.0 as the last of its line. v5 is
     // reserved for more than two players (user, 2026-09-27).
-    public const string PluginVersion = "5.3.2";   // v5: 2-4 players (user 2026-10-04: release as v5)
+    public const string PluginVersion = "5.4.0";   // v5: 2-4 players (user 2026-10-04: release as v5)
 
     internal static LogShim Logger;
 
@@ -252,6 +252,9 @@ public class Plugin : MelonMod
             "Developer only. Lets two game windows on ONE Steam account connect to each other over Steam (lobby and all), told apart by network channel. Both windows need it on. Never needed by players.");
 #endif
 
+        // -coop_* launch arguments (dev rigs only) override the cfg for this run.
+        LaunchArgs.Apply();
+
         Mode = ParseMode(ModeSetting.Value);
 
         // Co-op ships no auto-combat brain of its own (user, 2026-09-28). If the
@@ -284,7 +287,7 @@ public class Plugin : MelonMod
             typeof(AiPatches),
             typeof(StrategyMirrorPatches), typeof(InitialLeadersPatches),
             typeof(TurnControlPatches),
-            typeof(UiAutopilotPatches),
+            typeof(UiAutopilotPatches), typeof(LegacySaveNoticePatches),
             typeof(MapgenPatches),
             typeof(ReinforcementPatches),
             typeof(ContainerPatches),

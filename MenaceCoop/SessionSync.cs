@@ -1751,7 +1751,7 @@ internal static class SessionSync
             Plugin.Logger.LogInfo($"[SESSION] Launch budget: maxSupplies={maxSupplies.GetAmount()} deployCosts={deployCosts.GetAmount()}");
             Plugin.Logger.LogInfo("[SESSION] Invoking StartMission on prep screen");
             ModLaunching = true;
-            try { screen.StartMission(deployCosts, maxSupplies); }
+            try { MissionPrepUIScreen.StartMission(deployCosts, maxSupplies); }   // static since v0.8.0
             finally { ModLaunching = false; }
             // the game's own battle loading takes over from here
             CoopRunner.SetSyncBlocker(false);

@@ -33,7 +33,7 @@ internal static class VehicleSlotProbe
             sb.Append($" | vehicle={mv.VehicleTemplate?.name ?? "null"} neverBlock={mv.VehicleTemplate?.NeverBlockLightSlot}");
             try { sb.Append($" blocking={mv.GetWeaponBlockingOtherSlots()?.name ?? "none"}"); } catch { sb.Append(" blocking=?"); }
             try { sb.Append($" lightOff={mv.IsLightSlotDeactivated()}"); } catch { sb.Append(" lightOff=?"); }
-            try { sb.Append($" disabled={mv.IsContainerDisabled()}"); } catch { }
+            try { sb.Append($" disabled={mv.IsTransportDisabled()}"); } catch { }
             var slots = mv.Slots;
             for (int i = 0; i < (slots?.Length ?? 0); i++)
             {

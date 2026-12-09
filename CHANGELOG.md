@@ -10,6 +10,25 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.4.0 - 2026-12-09 - MENACE v0.8.0
+
+Requires MENACE v0.8.0. Everyone in the session must update.
+
+### Fixed
+
+- Works with the MENACE v0.8.0 update. Before, co-op did not start missions correctly
+  on v0.8.0 (the game changed how a mission is launched).
+- Ship support uses are shared between players again (the game changed how uses
+  are counted).
+- Loading an older campaign shows the game's new "legacy savegame" notice. A joining
+  player now continues the host's campaign through it automatically instead of
+  being asked to start a new game.
+
+### For testers
+
+- Focused tests start from short launch arguments (`Run-Tests.ps1`), e.g.
+  `Menace.exe -coop_host -coop_test rally`. Development rigs only.
+
 ## v5.3.2 - 2026-12-06 - player bug reports
 
 Requires MENACE v0.7.18. Everyone in the session must update.
