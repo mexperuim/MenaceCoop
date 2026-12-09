@@ -1,5 +1,7 @@
 ﻿# MenaceCoop
 
+[![checks](https://github.com/mexperuim/MenaceCoop/actions/workflows/checks.yml/badge.svg)](https://github.com/mexperuim/MenaceCoop/actions/workflows/checks.yml) [![release](https://img.shields.io/github/v/release/mexperuim/MenaceCoop)](https://github.com/mexperuim/MenaceCoop/releases/latest)
+
 Co-op for 2 to 4 players in MENACE (Overhype Studios), as a MelonLoader mod. One player hosts, the others join; the
 squads are split between the players and you fight each mission together.
 
