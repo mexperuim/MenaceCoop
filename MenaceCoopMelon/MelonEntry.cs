@@ -348,6 +348,9 @@ public class Plugin : MelonMod
         // Every patch method by name, from Harmony itself (user 2026-10-04).
         MenaceShared.PatchReport.Log(harmony, typeof(Plugin).Assembly,
             s => Logger.LogInfo(s), s => Logger.LogError(s));
+#if COOP_DEVTOOLS
+        SaveRedirect.Apply(harmony);
+#endif
 
         // A client connects only once the title screen is up, as a player would
         // from the co-op panel (r105: a relaunched client auto-connected during

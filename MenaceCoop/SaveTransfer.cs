@@ -43,6 +43,9 @@ internal static class SaveTransfer
     {
         get
         {
+#if COOP_DEVTOOLS
+            if (SaveRedirect.Folder != null) return SaveRedirect.Folder;
+#endif
             try
             {
                 var p = SaveSystem.GetAndCreateSaveFileFolderPath();

@@ -236,6 +236,10 @@ killed run may leave an autosave behind for you to delete.
 The starting campaign never goes into this folder: the launchers copy it to each rig's
 `UserData\coop_test.save`, and the rig loads it by full path.
 
+**Experiment:** `-SaveRedirect` on either launcher makes the rigs save into their own
+`UserData\coop_rigsaves` (`SaveRedirect.cs`, dev builds). `Run-Tests.ps1` then also
+fails a test if the shared folder changed at all. Not proven in game yet.
+
 ---
 
 ## 6. Before a release

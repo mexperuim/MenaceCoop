@@ -38,7 +38,15 @@ if ($Backup) {
     $dir = Join-Path $BackupRoot ("pre-run-" + (Get-Date -Format "yyyy-MM-dd-HHmmss"))
     New-Item -ItemType Directory -Force $dir | Out-Null
     Get-ChildItem -LiteralPath $SavesDir -File | Copy-Item -Destination $dir
-    Write-Host "Backed up $(@(Get-ChildItem -LiteralPath $dir).Count) files to $dir" -ForegroundColor Green
+    # A backup nobody checked is a guess: every file must read back identical.
+    $files = @(Get-ChildItem -LiteralPath $SavesDir -File)
+    foreach ($f in $files) {
+        $copy = Join-Path $dir $f.Name
+        if (-not (Test-Path -LiteralPath $copy) -or (Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $f.FullName).Hash) {
+            throw "Backup NOT good: $($f.Name) differs from its copy in $dir (is a game saving right now?). Nothing was changed; run it again."
+        }
+    }
+    Write-Host "Backed up and verified $(@(Get-ChildItem -LiteralPath $dir).Count) files to $dir" -ForegroundColor Green
     return
 }
 if (-not $Restore) { throw "Use -Backup or -Restore." }

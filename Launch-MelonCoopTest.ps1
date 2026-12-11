@@ -27,6 +27,7 @@ param(
     # 127.0.0.1 on the others by hand. Implies -Manual.
     [switch]$NoConnect,
     [switch]$HostOnly,
+    [switch]$SaveRedirect,  # EXPERIMENT: rigs save into their own UserData\coop_rigsaves (dev build)
     [switch]$Force,
     [switch]$Loop,          # chain into the next mission instead of stopping after one
     [switch]$NoCombatCorrect, # snapshot logs suppression/morale/stance/facing drift but does not write it
@@ -86,6 +87,7 @@ if ($Players -ge 4) {
 # regardless of what either install last wrote.
 $screenArgs = if ($Fullscreen) { @() }
               else { @("-screen-fullscreen", "0", "-screen-width", "$Width", "-screen-height", "$Height") }
+if ($SaveRedirect) { $screenArgs += "-coop_saveredirect" }
 # Start-Process refuses an EMPTY -ArgumentList, so -Fullscreen (no args) passes none at all.
 $screenSplat = @{}
 if ($screenArgs.Count -gt 0) { $screenSplat.ArgumentList = $screenArgs }

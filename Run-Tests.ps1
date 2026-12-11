@@ -24,6 +24,7 @@ param(
     [Parameter(Position = 0)][string[]]$Tests = @(),
     [switch]$List,
     [switch]$Lag,                 # 250+150 ms simulated link on every machine (dev build)
+    [switch]$SaveRedirect,        # EXPERIMENT: rigs save into their own UserData\coop_rigsaves (dev build)
     [int]$WatchdogMin = 10,
     [switch]$Force                # close a running Menace / Menace2 (someone may be playing!)
 )
@@ -104,6 +105,14 @@ function Read-Log($p) {
     $fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite')
     try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
 }
+# Name + hash of every file in the shared Saves folder, to see what a run did to it.
+function Get-SavesState {
+    $h = @{}
+    foreach ($f in Get-ChildItem -LiteralPath "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace\Saves" -File) {
+        $h[$f.Name] = try { (Get-FileHash -LiteralPath $f.FullName -ErrorAction Stop).Hash } catch { "in use" }
+    }
+    $h
+}
 function Start-Rig($rig, [string[]]$a) {
     $screen = @("-screen-fullscreen", "0", "-screen-width", "960", "-screen-height", "540")
     Start-Process (Join-Path $rig "Menace.exe") -WorkingDirectory $rig -ArgumentList ($screen + $a) | Out-Null
@@ -128,6 +137,16 @@ foreach ($name in $Tests) {
     $common = @("-coop_test", $t.Scenario, "-coop_rounds", "$($t.Rounds)", "-coop_players", "2",
                 "-coop_port", "$coopPort", "-coop_password", "rig-test-password")
     if ($Lag) { $common += @("-coop_lag", "250,150") }
+    $wantH = @($t.Host); $wantG = @($t.Guest)
+    if ($SaveRedirect) {
+        $common += "-coop_saveredirect"
+        foreach ($r in $rigs) { Remove-Item (Join-Path $r "UserData\coop_rigsaves\*") -Force -ErrorAction SilentlyContinue }
+        # It must be on, catch the mission autosave, and the guest must really receive
+        # the files (on a shared folder it only ever found them "already identical").
+        $wantH += @('\[SAVEREDIRECT\] \[DEVTOOLS\] ON', '\[SAVEREDIRECT\] .* Auto save ', '\[SESSION\] Battle save ')
+        $wantG += @('\[SAVEREDIRECT\] \[DEVTOOLS\] ON', '\[FILE\] Wrote .*MenaceM2.*coop_rigsaves.*auto_.*\.save')
+    }
+    $savesBefore = Get-SavesState
     Start-Rig $rigs[0] (@("-coop_host", "-coop_name", "M1-host") + $common)
     $verdict = $null; $why = @()
     if (-not (Wait-Ready $rigs[0])) { $verdict = "FAIL"; $why += "host mod never reported loaded" }
@@ -165,8 +184,8 @@ foreach ($name in $Tests) {
         $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log")
         $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log")
         $bad = @($FailPatterns | Where-Object { $t.Allow -notcontains $_ } | Where-Object { $hl -match $_ -or $gl -match $_ })
-        $missH = @($t.Host | Where-Object { $hl -notmatch $_ })
-        $missG = @($t.Guest | Where-Object { $gl -notmatch $_ })
+        $missH = @($wantH | Where-Object { $hl -notmatch $_ })
+        $missG = @($wantG | Where-Object { $gl -notmatch $_ })
         $round = 0; foreach ($m in [regex]::Matches($hl, '\[TRACE:H\] r=(\d+)')) { $round = [Math]::Max($round, [int]$m.Groups[1].Value) }
         $alive = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[12]\\' }).Count
         $over = ($round -gt $t.Rounds) -or ($EndPatterns | Where-Object { $hl -match $_ }) -or ($alive -lt 2)
@@ -189,6 +208,12 @@ foreach ($name in $Tests) {
     Copy-Item (Join-Path $rigs[0] "MelonLoader\Latest.log") "$dir\m1.log" -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $rigs[1] "MelonLoader\Latest.log") "$dir\m2.log" -ErrorAction SilentlyContinue
     $secs = [int]((Get-Date) - $start).TotalSeconds
+    if ($SaveRedirect) {
+        # Nothing of ours may reach the shared folder, and nothing there may disappear.
+        $savesAfter = Get-SavesState
+        $changed = @(@($savesBefore.Keys) + @($savesAfter.Keys) | Sort-Object -Unique | Where-Object { $savesBefore[$_] -ne $savesAfter[$_] })
+        if ($changed.Count -gt 0) { $verdict = "FAIL"; $why += "shared Saves folder changed (redirect bypassed, or someone else saved): $($changed -join ', ')" }
+    }
     $results += [pscustomobject]@{ Test = $name; Result = $verdict; Seconds = $secs; Why = ($why -join '; ') }
     Write-Host ("{0} {1} ({2}s) {3}" -f $verdict, $name, $secs, ($why -join '; ')) -ForegroundColor $(if ($verdict -eq "PASS") { "Green" } else { "Red" })
 }
