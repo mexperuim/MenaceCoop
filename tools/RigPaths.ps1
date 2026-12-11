@@ -54,6 +54,19 @@ function Wait-SaveGuard([string]$rig, [string]$run, [int]$Minutes = 4) {
     return $false
 }
 
+# Rigs test on a campaign made on the game version they run (user rule). -Old: the
+# caller wants an old save on purpose, to check that existing campaigns still load.
+function Assert-CurrentSave([string]$save, [string]$rig, [switch]$Old) {
+    if (-not (Test-Path -LiteralPath $save)) {
+        throw "No test save $save. Make it: _Tools\TestSaveMaker\New-TestSave.ps1 -Rig $(Split-Path $rig -Leaf) -Name $([IO.Path]::GetFileNameWithoutExtension($save)) [-Stage Mid], then copy the .save AND .json to testsave\."
+    }
+    if ($Old) { Write-Host "Old test save on purpose: $(Split-Path $save -Leaf)" -ForegroundColor Yellow; return }
+    $tool = Join-Path $GameDir "_Tools\TestSaveMaker\Test-SaveVersion.ps1"
+    if (-not (Test-Path -LiteralPath $tool)) { throw "Cannot check the game version of $(Split-Path $save -Leaf): $tool is missing. -OldSave runs without the check." }
+    . $tool
+    Assert-TestSaveCurrent -Save $save -Rig (Split-Path $rig -Leaf)
+}
+
 # Empty a rig's own save folder (nothing else lives there).
 function Clear-RigSaves([string]$rig) {
     $dir = Join-Path $rig "UserData\coop_rigsaves"

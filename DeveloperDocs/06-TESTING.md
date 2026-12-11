@@ -71,7 +71,7 @@ Windows locks a loaded DLL and the copy would fail silently.
 
 ```powershell
 .\tools\Test-Saves.ps1 -Backup                     # see section 5 -- always first
-.\Launch-MelonCoopTest.ps1 -AutoPlay -Players 2 -Save building_test -MaxRounds 6
+.\Launch-MelonCoopTest.ps1 -AutoPlay -Players 2 -Save coop_mid -MaxRounds 6
 ```
 
 The launcher writes each rig's settings (`UserData\MelonPreferences.cfg`,
@@ -89,7 +89,8 @@ results screen.
 | `-Manual` | You play; logging and probes stay on. |
 | `-NoConnect` | Every rig starts at the title with co-op off; host and join by hand (127.0.0.1). |
 | `-Players 2..4` | How many rigs (M1..M4). |
-| `-Save <name>` | `testsave\<name>.save`: `building_test` (urban, garrisons, trucks), `pirate_test`, `alien_test` (forest, 42x42). |
+| `-Save <name>` | `testsave\<name>.save`: `coop_start` or `coop_mid`, made on the current game version. The launchers refuse any other version. |
+| `-OldSave` | Use an older save on purpose (`building_test`, `pirate_test`, `alien_test`, all from before 0.8): do existing campaigns still load? `Run-Tests.ps1 -OldSave` runs its tests on `building_test`. |
 | `-MaxRounds N` | Stop after N rounds. |
 | `-Loop` | After a mission, reload and launch the next one (tests the post-battle sync). |
 | `-Scenario a,b` | Scripted events, below. |
@@ -230,9 +231,13 @@ mission autosaves there, evicts your oldest autosaves, and replaces `latest.save
 `-Restore` changes a file only when the rigs' logs prove our games wrote what is in
 it now, by name and SHA-256 (`[SAVEFILE] wrote <name> sha256=<hash>`,
 `SaveFileLog.cs`). It then puts your copy back from the backup, or deletes the file if
-there was none. An autosave the game logged as deleted is put back. Anything it cannot
+there was none. A file the game logged as deleted is only reported, with the folder that holds its copy. Anything it cannot
 prove is left alone and listed, so saves you make while a test runs are safe, and a
 killed run may leave an autosave behind for you to delete.
+
+After each game update, make new test saves with `_Tools\TestSaveMaker\New-TestSave.ps1`
+(it starts the game; no other MENACE may run) and copy the `.save` and `.json` from
+`<rig>\UserData\TestSaves\` into `testsave\`.
 
 The starting campaign never goes into this folder: the launchers copy it to each rig's
 `UserData\coop_test.save`, and the rig loads it by full path.

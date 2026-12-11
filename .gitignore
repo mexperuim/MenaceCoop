@@ -16,6 +16,10 @@
 # The harness's starting campaigns (only the three it uses).
 !/testsave/
 /testsave/*
+!/testsave/coop_start.save
+!/testsave/coop_start.json
+!/testsave/coop_mid.save
+!/testsave/coop_mid.json
 !/testsave/building_test.save
 !/testsave/building_test.jpg
 !/testsave/pirate_test.save

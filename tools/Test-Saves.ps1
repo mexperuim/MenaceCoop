@@ -16,7 +16,7 @@ games wrote what is in it NOW, by name and SHA-256 ("[SAVEFILE] wrote <name>
 sha256=<hash>", SaveFileLog.cs). Then it puts the backup's copy back, or deletes
 the file if the backup has none. latest.save / latest.jpg carry no line of their
 own: they count as ours when identical to a save / picture we wrote. A file our
-game deleted ("[SAVEFILE] deleted <name>") is put back if it is still missing.
+game deleted ("[SAVEFILE] deleted <name>") is only reported, with where its copy is.
 Everything else is left exactly as it is, and listed when it needs a look.
 
 -Logs defaults to the rigs' logs and _runs\, those written since the backup.
@@ -108,7 +108,7 @@ foreach ($f in Get-ChildItem -LiteralPath $SavesDir -File) {
 foreach ($b in Get-ChildItem -LiteralPath $From -File) {
     $t = Join-Path $SavesDir $b.Name
     if (Test-Path -LiteralPath $t) { continue }
-    if ($deleted.ContainsKey($b.Name)) { Copy-Item -LiteralPath $b.FullName -Destination $t; Write-Host "  put back $($b.Name) (our game had deleted it)" }
+    if ($deleted.ContainsKey($b.Name)) { Write-Host "  OUR GAME DELETED $($b.Name) -- not put back; its copy is in $From" -ForegroundColor Red }
     else { Write-Host "  MISSING since the backup, not by a delete we logged: $($b.Name) -- its copy is in $From" -ForegroundColor Yellow }
 }
 Write-Host "Done. $notOurs new or changed file(s) were not provably ours and were not touched." -ForegroundColor Green

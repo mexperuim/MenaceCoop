@@ -10,8 +10,8 @@ Order matters: the HOST (MenaceM1) starts FIRST and is fully up before the guest
 start. The first instance holds Steam's "app running" slot and a second one
 silently fails if it goes first.
 
-    .\Launch-MelonCoopTest.ps1 -AutoPlay -Players 3 -Save building_test -Scenario prout
-    .\Launch-MelonCoopTest.ps1 -Manual -Players 3 -Save pirate_test   # you play; auto-connects
+    .\Launch-MelonCoopTest.ps1 -AutoPlay -Players 3 -Save coop_mid -Scenario prout
+    .\Launch-MelonCoopTest.ps1 -Manual -Players 3 -Save coop_start   # you play; auto-connects
     .\Launch-MelonCoopTest.ps1 -NoConnect -Players 3                  # main menus, connect by hand
     .\Launch-MelonCoopTest.ps1 -HostOnly                              # just prove the mod loads
 
@@ -39,8 +39,10 @@ param(
     [int]$LatencyMs = 0,
     [int]$JitterMs = 0,
     # Which testsave\<name>.save the harness starts from (copied into the
-    # rigs' UserData as coop_test.save): building_test, pirate_test or alien_test.
-    [string]$Save = "building_test",
+    # rigs' UserData as coop_test.save): coop_start or coop_mid, made on the current
+    # game version. Anything older (building_test, pirate_test, alien_test) needs -OldSave.
+    [string]$Save = "coop_mid",
+    [switch]$OldSave,
     # v5: 2-4 players. 3 adds MenaceM3, 4 adds MenaceM4 (user 2026-10-02: the
     # machine can run 4 after all; tests run at 4).
     [ValidateRange(2, 4)][int]$Players = 2,
@@ -147,10 +149,7 @@ if (-not (Get-Process steam -ErrorAction SilentlyContinue)) {
 # With -AutoPlay the harness loads it; in a hand test the host loads it at the title
 # (-coop_loadtest). With -NoConnect that happens only if you pass -Save.
 $baseline = Join-Path $PSScriptRoot "testsave\$Save.save"
-if (-not (Test-Path $baseline)) {
-    Write-Host "No test save $baseline" -ForegroundColor Red
-    exit 1
-}
+Assert-CurrentSave $baseline $h -Old:$OldSave
 if ($AutoPlay) { foreach ($i in $all) { Clear-RigSaves $i } }   # a hand test keeps its own saves
 foreach ($i in $all) { Copy-Item $baseline (Join-Path $i "UserData\coop_test.save") -Force }
 Write-Host "Pinned test save '$Save' placed in each rig's UserData." -ForegroundColor DarkGray

@@ -24,6 +24,7 @@ param(
     [Parameter(Position = 0)][string[]]$Tests = @(),
     [switch]$List,
     [switch]$Lag,                 # 250+150 ms simulated link on every machine (dev build)
+    [switch]$OldSave,             # every test on building_test (made before 0.8): do old campaigns still work?
     [int]$WatchdogMin = 10,
     [switch]$Force                # close a running Menace / Menace2 (someone may be playing!)
 )
@@ -34,31 +35,31 @@ $ErrorActionPreference = "Stop"
 # Scenario = -coop_test value. Host/Guest = regexes that must ALL appear in that
 # machine's log. Rounds = -coop_rounds cap (the run also ends there).
 $Catalog = [ordered]@{
-    smoke     = @{ Scenario = "none";  Rounds = 3; Save = "building_test"; Note = "mod loads, every patch applies, both enter the battle, round 3 on both"
+    smoke     = @{ Scenario = "none";  Rounds = 3; Save = "coop_start"; Note = "mod loads, every patch applies, both enter the battle, round 3 on both"
                    Host = @('\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
-    pass      = @{ Scenario = "pass";  Rounds = 4; Save = "building_test"; Note = "PASS TURN hands the phase over (#72)"
+    pass      = @{ Scenario = "pass";  Rounds = 4; Save = "coop_mid"; Note = "PASS TURN hands the phase over (#72)"
                    Host = @('scenario pass: round \d+,.*pressing PASS TURN', '\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
-    rally     = @{ Scenario = "rally"; Rounds = 4; Save = "building_test"; Note = "a rally restores morale + AP on both (#101c)"
+    rally     = @{ Scenario = "rally"; Rounds = 4; Save = "coop_mid"; Note = "a rally restores morale + AP on both (#101c)"
                    Host = @("\[RALLY\] '.*' rallied here"); Guest = @("\[RALLY\] '.*' rallied here") }
-    gpanic    = @{ Scenario = "gpanic"; Rounds = 4; Save = "building_test"; Note = "a guest unit panics; its owner recovers it (#101)"
+    gpanic    = @{ Scenario = "gpanic"; Rounds = 4; Save = "coop_mid"; Note = "a guest unit panics; its owner recovers it (#101)"
                    Host = @('scenario gpanic: broke seat'); Guest = @('\[TRACE:G\] r=3') }
-    oci       = @{ Scenario = "oci";   Rounds = 4; Save = "building_test"; Note = "ship-support budget spent on one side is charged on the other (v0.8.0 ChangeRemainingUses)"
+    oci       = @{ Scenario = "oci";   Rounds = 4; Save = "coop_mid"; Note = "ship-support budget spent on one side is charged on the other (v0.8.0 ChangeRemainingUses)"
                    Host = @("scenario oci \(host\): spending", "\[OCI\] Partner spent"); Guest = @("\[OCI\] Partner spent") }
-    strike    = @{ Scenario = "strike"; Rounds = 4; Save = "building_test"; Note = "a ship-support strike is replayed on the partner"
+    strike    = @{ Scenario = "strike"; Rounds = 4; Save = "coop_mid"; Note = "a ship-support strike is replayed on the partner"
                    Host = @('scenario strike \(host\): after .*: uses \d+ -> \d+'); Guest = @("\[OCI\] Replayed partner's") }
-    acid      = @{ Scenario = "acid";  Rounds = 4; Save = "building_test"; Note = "an acid spitter is spawned on both and acts (#85)"
+    acid      = @{ Scenario = "acid";  Rounds = 4; Save = "coop_mid"; Note = "an acid spitter is spawned on both and acts (#85)"
                    Host = @("scenario acid: spawning 'enemy\.alien_acid"); Guest = @("\[SPAWNED\] enemy\.alien_acid") }
-    mgburst   = @{ Scenario = "mbt,mgburst"; Rounds = 4; Save = "building_test"; Note = "twin-MG suppressive burst from a guest-owned tank (#90)"
+    mgburst   = @{ Scenario = "mbt,mgburst"; Rounds = 4; Save = "coop_mid"; Note = "twin-MG suppressive burst from a guest-owned tank (#90)"
                    Host = @("PERKPROBE:H\] use 'active\.mod\.twin_heavy_machinegun"); Guest = @("scenario mgburst: '.*' from our tank") }   # the tank is the guest's
-    rejoin    = @{ Scenario = "rejoin"; Rounds = 6; Save = "building_test"; Note = "guest drops mid-battle and rejoins"; Allow = @('SYNC PAUSE')
+    rejoin    = @{ Scenario = "rejoin"; Rounds = 6; Save = "coop_mid"; Note = "guest drops mid-battle and rejoins"; Allow = @('SYNC PAUSE')
                    Host = @('\[TRACE:H\] r=3'); Guest = @('scenario rejoin: guest RECONNECTING', "Guest caught up with the host's battle") }
     # First = a stage before the normal one: the guest starts with GuestArgs, must be
     # refused with none of Deny logged, then restarts without them and must get in.
-    vermismatch = @{ Scenario = "none"; Rounds = 3; Save = "building_test"; Note = "a guest on another game version is refused, then joins and plays once it matches"
+    vermismatch = @{ Scenario = "none"; Rounds = 3; Save = "coop_start"; Note = "a guest on another game version is refused, then joins and plays once it matches"
                    First = @{ GuestArgs = @("-coop_fakever", "v0.0.1+1"); Host = @('\[VERSION\] REFUSED link', '\[VERSION\] Closed refused link'); Guest = @('\[VERSION\] BLOCKED', '\[VERSION\] Left the session')
                               Deny = @('Sync save requested', '\[PEER\] .* -> seat', '\[FILE\] Incoming', '\[TRACE:G\]') }
                    Host = @('\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
-    verunknown = @{ Scenario = "none"; Rounds = 3; Save = "building_test"; Note = "a guest whose game version cannot be read is NOT refused"
+    verunknown = @{ Scenario = "none"; Rounds = 3; Save = "coop_start"; Note = "a guest whose game version cannot be read is NOT refused"
                    GuestArgs = @("-coop_fakever", "unknown"); Host = @('\[VERSION\] Cannot compare', '\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
 }
 # Seen anywhere = FAIL, whatever else happened.
@@ -81,6 +82,10 @@ $WatchdogMin = [Math]::Min($WatchdogMin, 10)
 # ---- preflight ------------------------------------------------------------------
 $rigs = @(1, 2) | ForEach-Object { Get-RigPath $_ }
 foreach ($r in $rigs) { if (-not (Test-Path "$r\Menace.exe")) { throw "No rig at $r (tools\New-Rig.ps1)" } }
+if ($OldSave) { foreach ($t in $Tests) { $Catalog[$t].Save = "building_test" } }
+foreach ($s in @($Tests | ForEach-Object { $Catalog[$_].Save } | Select-Object -Unique)) {
+    Assert-CurrentSave (Join-Path $PSScriptRoot "testsave\$s.save") $rigs[0] -Old:$OldSave
+}
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running -- no mods would load." }
 $users = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\(Menace|Menace2)\\Menace\.exe$' })
 if ($users.Count -gt 0) {
