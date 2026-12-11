@@ -215,7 +215,7 @@ foreach ($name in $Tests) {
     # Nothing of ours may reach the shared files, and nothing there may disappear.
     $savesAfter = Get-SavesState
     $changed = @(@($savesBefore.Keys) + @($savesAfter.Keys) | Sort-Object -Unique | Where-Object { $savesBefore[$_] -ne $savesAfter[$_] })
-    if ($changed.Count -gt 0) { $verdict = "FAIL"; $why += "SHARED FILES CHANGED (save guard bypassed, or another MENACE wrote them): $($changed -join ', ')" }
+    if ($changed.Count -gt 0) { $abort = $true; $verdict = "FAIL"; $why += "SHARED FILES CHANGED (save guard bypassed, or another MENACE wrote them): $($changed -join ', ')" }
     elseif (-not $abort) { Write-Host "  shared files unchanged: $($savesBefore.Count) files" -ForegroundColor DarkGray }
     if ($verdict -eq "PASS" -and -not (Test-Path (Join-Path $rigs[0] "UserData\coop_rigsaves\latest.save"))) { $verdict = "FAIL"; $why += "no latest.save in the host's own folder: where did it go?" }
     $results += [pscustomobject]@{ Test = $name; Result = $verdict; Seconds = $secs; Why = ($why -join '; ') }

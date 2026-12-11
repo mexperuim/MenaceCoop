@@ -238,10 +238,10 @@ The starting campaign never goes into this folder: the launchers copy it to each
 
 **Rigs keep out of this folder** (`SaveGuard.cs`, dev builds on a rig, always on): the
 engine's save folder becomes `<rig>\UserData\coop_rigsaves`, one per rig, and rigs do not
-write the shared `settings.cfg`. A rig asks the engine where it would save on its first
+write the shared `settings.cfg` or unlock Steam achievements. A rig asks the engine where it would save on its first
 frame and quits if that is anywhere else; the launchers close every rig that has not
 logged `[SAVEGUARD] [DEVTOOLS] OK`, so release builds cannot be run through them.
-`Run-Tests.ps1` also fails a test if any shared file changed. The hash cleanup above is
+`Run-Tests.ps1` also fails the test, and stops the battery, if any shared file changed. The hash cleanup above is
 the second line of defence. Not proven in game yet.
 
 ---

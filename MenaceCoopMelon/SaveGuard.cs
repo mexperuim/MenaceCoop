@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using HarmonyLib;
+using Il2CppMenace.Achievements;
 using Il2CppMenace.Strategy;
 using Il2CppMenace.Tools;
 
@@ -24,6 +25,9 @@ namespace MenaceCoop;
 // settings.cfg is shared too, and with an empty Saves folder the title screen could
 // store an empty "leaders you have unlocked" list in it: rigs do not write it.
 //
+// Achievements are the user's as well (every rig runs on their Steam account), and test
+// battles are fought by the harness: rigs unlock none.
+//
 // Problem() asks the engine itself where it would save. Not inside the rig's folder =
 // the game quits on its first frame, and the launchers close every rig that has not
 // logged "[SAVEGUARD] ... OK run=<id>" (tools\RigPaths.ps1, Wait-SaveGuard).
@@ -45,6 +49,8 @@ internal static class SaveGuard
                 prefix: new HarmonyMethod(typeof(SaveGuard), nameof(SavesFolder)));
             harmony.Patch(AccessTools.Method(typeof(ConfigFile), nameof(ConfigFile.Save)),
                 prefix: new HarmonyMethod(typeof(SaveGuard), nameof(NoSettings)));
+            harmony.Patch(AccessTools.Method(typeof(AchievementManager), nameof(AchievementManager.Unlock)),
+                prefix: new HarmonyMethod(typeof(SaveGuard), nameof(NoAchievement)));
         }
         catch (Exception e) { Plugin.Logger.LogError($"[SAVEGUARD] [DEVTOOLS] install failed: {e}"); }   // Check() then stops the game
     }
@@ -66,6 +72,7 @@ internal static class SaveGuard
         if (Folder == null) return "it was never installed";
         if (!Installed(typeof(SaveSystem), nameof(SaveSystem.GetAndCreateUserDataFolderPath), nameof(SavesFolder))) return "the save folder is not redirected";
         if (!Installed(typeof(ConfigFile), nameof(ConfigFile.Save), nameof(NoSettings))) return "settings.cfg is not protected";
+        if (!Installed(typeof(AchievementManager), nameof(AchievementManager.Unlock), nameof(NoAchievement))) return "Steam achievements are not blocked";
         // These call the redirected method natively, so they show what a save would do.
         foreach (string path in new[]
         {
@@ -102,5 +109,12 @@ internal static class SaveGuard
     }
 
     private static bool NoSettings() => false;
+
+    private static bool NoAchievement(Achievement _achievement, ref bool __result)
+    {
+        Plugin.Logger.LogInfo($"[SAVEGUARD] [DEVTOOLS] blocked achievement {_achievement}");
+        __result = false;
+        return false;
+    }
 }
 #endif
