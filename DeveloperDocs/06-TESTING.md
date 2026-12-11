@@ -94,6 +94,7 @@ results screen.
 | `-Loop` | After a mission, reload and launch the next one (tests the post-battle sync). |
 | `-Scenario a,b` | Scripted events, below. |
 | `-LatencyMs N -JitterMs J` | Simulated slow link, below. |
+| `-Sound` | Keep the rigs' sound. Dev builds mute a rig and end its cutscenes at once. |
 | `-Force` | Close running rigs first. Never touches installs other than M1-M4 / Menace / Menace2. |
 
 The launcher **refuses** if a rig or your own game install is already running --

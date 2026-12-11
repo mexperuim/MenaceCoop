@@ -27,6 +27,7 @@ param(
     # 127.0.0.1 on the others by hand. Implies -Manual.
     [switch]$NoConnect,
     [switch]$HostOnly,
+    [switch]$Sound,         # rigs are muted unless the test is about sound
     [switch]$Force,
     [switch]$Loop,          # chain into the next mission instead of stopping after one
     [switch]$NoCombatCorrect, # snapshot logs suppression/morale/stance/facing drift but does not write it
@@ -89,6 +90,7 @@ $screenArgs = if ($Fullscreen) { @() }
 # Ties each rig's save guard line to this launch (SaveGuard.cs).
 $run = New-RunId
 $screenArgs += @("-coop_run", $run)
+if ($Sound) { $screenArgs += "-coop_sound" }
 # Start-Process refuses an EMPTY -ArgumentList, so -Fullscreen (no args) passes none at all.
 $screenSplat = @{}
 if ($screenArgs.Count -gt 0) { $screenSplat.ArgumentList = $screenArgs }

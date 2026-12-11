@@ -370,7 +370,7 @@ public class Plugin : MelonMod
     // Created at LATE init: Unity's first 'Start' has run by then, which is what
     // BepInEx's AddComponent<T>() waited for.
 #if COOP_DEVTOOLS
-    public override void OnUpdate() => SaveGuard.Check();
+    public override void OnUpdate() { SaveGuard.Check(); RigQuiet.Tick(); }
 #endif
 
     public override void OnLateInitializeMelon()
