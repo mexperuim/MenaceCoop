@@ -78,6 +78,7 @@ public class CoopRunner : MonoBehaviour
 
         CoopNet.PumpSteam();
         SteamLobby.Tick();
+        VersionGate.Tick();
         LegacySaveNotice.Tick();
 
 #if COOP_DEVTOOLS
@@ -2230,10 +2231,36 @@ public class CoopRunner : MonoBehaviour
 
     internal static void ShowVersionWarning(string text) => ShowVersionWarning(text, false);
 
+    // A REFUSED CONNECTION IS NOT DEBUGGING OUTPUT (VersionGate). ShowAlertBanner is
+    // off by default, so the ordinary banner would leave "why can't I join" unsaid.
+    // This one always shows, outlives the disconnect it causes, and stays until
+    // clicked or until a connection is accepted.
+    private static bool _alertBlock;
+
+    internal static void ShowBlockWarning(string text, bool fresh)
+    {
+        if (fresh) _alertDismissed = false;
+        _alertBlock = true;
+        ShowAlert(text, true);
+    }
+
+    internal static void ClearBlockWarning()
+    {
+        if (!_alertBlock) return;
+        _alertBlock = false;
+        HideVersionWarning();
+    }
+
     internal static void ShowVersionWarning(string text, bool sticky)
     {
-        if (_root == null) return;
         if (Plugin.ShowAlertBanner != null && !Plugin.ShowAlertBanner.Value) return;
+        _alertBlock = false;
+        ShowAlert(text, sticky);
+    }
+
+    private static void ShowAlert(string text, bool sticky)
+    {
+        if (_root == null) return;
         _alertShownAt = Time.realtimeSinceStartup;
         _alertSticky = sticky;
 
@@ -2571,8 +2598,8 @@ public class CoopRunner : MonoBehaviour
 
     private static void UpdateSyncBlocker()
     {
-        // version-mismatch banner clears once disconnected
-        if (_versionWarning != null && _versionWarning.parent != null
+        // version-mismatch banner clears once disconnected (unless it says why we are)
+        if (!_alertBlock && _versionWarning != null && _versionWarning.parent != null
             && CoopNet.Mode == CoopMode.Off && !CoopNet.Connected)
             HideVersionWarning();
 

@@ -33,6 +33,7 @@ internal sealed class Link
     internal CoopCipher Cipher;
     internal readonly ConcurrentQueue<CoopMsg> Out = new();
     internal volatile bool Up;
+    internal volatile bool Refused;     // different game build (VersionGate): not a player, about to be closed
     internal string Remote = "?";
     internal ulong SteamId;             // Steam P2P link (no socket); 0 for TCP
 }
@@ -44,7 +45,7 @@ internal static class HostLinks
     private static int _nextId = 1;
     private static int _authFailures;
 
-    internal static int Count { get { lock (_lock) { int n = 0; foreach (var l in _links) if (l.Up) n++; return n; } } }
+    internal static int Count { get { lock (_lock) { int n = 0; foreach (var l in _links) if (l.Up && !l.Refused) n++; return n; } } }
 
     internal static List<Link> Snapshot() { lock (_lock) return new List<Link>(_links); }
 
@@ -64,6 +65,20 @@ internal static class HostLinks
     }
 
     internal static void DropSteam(Link link) => Drop(link, false);
+
+    // VersionGate: from here on this link gets nothing but `last`, and no longer
+    // counts as a player. CloseRefused ends it once that has had time to arrive.
+    internal static void Refuse(Link link, CoopMsg last)
+    {
+        lock (_lock) { link.Refused = true; link.Out.Enqueue(last); }
+        CoopNet.NoteLinksChanged();
+    }
+
+    internal static void CloseRefused(Link link)
+    {
+        if (link.SteamId != 0) CoopNet.NoteSteamRefused(link.SteamId);
+        Drop(link, false);
+    }
 
     // The player on this link reconnected over the SAME Steam session: retire
     // the link (they count as having left, as a closed socket would) but leave
@@ -99,7 +114,7 @@ internal static class HostLinks
         {
             foreach (var l in _links)
             {
-                if (!l.Up) continue;
+                if (!l.Up || l.Refused) continue;
                 if (msg.To >= 0 && l.Seat != msg.To) continue;
                 // A forwarded message never goes back to the seat it came from.
                 if (msg.From >= 0 && msg.From != Peers.HostSeat && l.Seat == msg.From) continue;

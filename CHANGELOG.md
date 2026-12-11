@@ -10,6 +10,19 @@ Newest first. Dates are development dates.
 
 ---
 
+## Unreleased
+
+### Changed
+
+- Players on different MENACE versions can no longer play together by accident. The
+  connection is refused before any save is sent or a mission starts, and both players
+  see a message naming both versions. Update the older game, restart it and join again.
+  A version that cannot be read is not refused.
+
+### Fixed
+
+- The log no longer says the mod was built against MENACE v0.7.17.
+
 ## v5.4.0 - 2026-12-09 - MENACE v0.8.0
 
 Requires MENACE v0.8.0. Everyone in the session must update.

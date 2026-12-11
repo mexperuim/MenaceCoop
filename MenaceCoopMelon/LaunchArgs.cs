@@ -23,6 +23,7 @@ namespace MenaceCoop;
 //   -coop_players N             players the host waits for
 //   -coop_lag ms[,jitter]       simulated slow link (dev builds)
 //   -coop_loop                  chain into the next mission
+//   -coop_fakever V             report game version V to the partner (dev builds; VersionGate test)
 //
 // DEV RIGS ONLY: ignored unless the _CoopModDev marker sits beside the game
 // (SelfTest.OnDevRig), so a player's shortcut can never switch the harness on.
@@ -88,6 +89,13 @@ internal static class LaunchArgs
                     }
 #else
                     Plugin.Logger.LogWarning("[ARGS] -coop_lag needs a dev build"); if (next != null) i++;
+#endif
+                    break;
+                case "-coop_fakever":
+#if COOP_DEVTOOLS
+                    if (next != null) { Plugin.GameFingerprint = next; i++; Note("[DEVTOOLS] pretending to be game " + next); }
+#else
+                    Plugin.Logger.LogWarning("[ARGS] -coop_fakever needs a dev build"); if (next != null) i++;
 #endif
                     break;
                 default:

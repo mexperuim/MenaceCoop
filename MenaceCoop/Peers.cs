@@ -286,6 +286,7 @@ internal static class Peers
     private static int _fromWarnings;
     internal static bool Accept(CoopMsg m)
     {
+        if (VersionGate.Discard(m)) return false;   // refused: different game build
         if (CoopNet.Mode == CoopMode.Host)
         {
             if (m.T != "hello" && m.ViaLink > 0)

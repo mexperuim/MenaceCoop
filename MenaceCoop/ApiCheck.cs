@@ -73,7 +73,7 @@ internal static class ApiCheck
     // player's log states outright that they are not on our build, which is the
     // first question worth asking about any report we cannot reproduce.
     // Bump when the dev install updates. Format is Plugin.GameFingerprint's.
-    internal const string BuiltAgainstGame = "v0.7.17+22362|15961908";
+    internal const string BuiltAgainstGame = "v0.8.1+23859|16077224";
 
     // ENGINE PRIMITIVES CO-OP CANNOT WORK WITHOUT.
     //

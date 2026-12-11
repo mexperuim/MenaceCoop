@@ -131,6 +131,8 @@ internal static class CoopNet
     private static TcpClient _client;
     private static volatile bool _connected;
     private static int _generation;
+    // Which connection attempt this is: every Start and Stop begins a new one.
+    internal static int Generation => Volatile.Read(ref _generation);
 
     internal static volatile string Status = "Offline";
     // Host: at least one client linked. Client: linked to the host.
@@ -203,6 +205,10 @@ internal static class CoopNet
     // list). A client still has exactly one partner: the host.
     private static readonly System.Collections.Generic.HashSet<ulong> _steamAllowed = new();
     private static readonly System.Collections.Generic.Dictionary<ulong, int> _steamPingAt = new();
+    // Host: refused by VersionGate. Steam keeps delivering packets a client sent
+    // before it noticed; they must not open a new link (PumpSteamHost).
+    private static readonly System.Collections.Generic.HashSet<ulong> _steamRefused = new();
+    internal static void NoteSteamRefused(ulong id) => _steamRefused.Add(id);
 
     // "id, id; id" -> ids. Anything that is not a SteamID64 is skipped.
     internal static System.Collections.Generic.List<ulong> ParseSteamIds(string raw)
@@ -255,6 +261,7 @@ internal static class CoopNet
         Transport = TransportKind.Steam;
         _partnerSteamId = ids.Count > 0 ? ids[0] : 0;
         _steamAllowed.Clear();
+        _steamRefused.Clear();
         _steamPingAt.Clear();
         if (mode == CoopMode.Host) foreach (var id in ids) _steamAllowed.Add(id);
         _steamActive = true;
@@ -403,18 +410,22 @@ internal static class CoopNet
                     break;
                 ulong rid = remote.m_SteamID;
                 if (!_steamAllowed.Contains(rid)) continue;          // strangers are ignored
-                var link = HostLinks.BySteamId(rid);
-                if (link == null)
-                {
-                    int max = Math.Max(2, Math.Min(Peers.MaxSeats, Plugin.MaxPlayers?.Value ?? 4));
-                    if (HostLinks.Count >= max - 1) continue;          // full
-                    link = HostLinks.AddSteam(rid);
-                    Plugin.Logger.LogInfo($"[NET] Steam P2P session with {rid} established");
-                }
                 var managed = new byte[msgSize];
                 for (int i = 0; i < msgSize; i++) managed[i] = buf[i];
                 var msg = JsonSerializer.Deserialize<CoopMsg>(Encoding.UTF8.GetString(managed));
                 if (msg == null) continue;
+                var link = HostLinks.BySteamId(rid);
+                if (link == null)
+                {
+                    // Refused for their game version, and (on an older MenaceCoop)
+                    // not aware that we closed: only starting over counts.
+                    if (_steamRefused.Contains(rid) && msg.T != "ping" && msg.T != "hello") continue;
+                    int max = Math.Max(2, Math.Min(Peers.MaxSeats, Plugin.MaxPlayers?.Value ?? 4));
+                    if (HostLinks.Count >= max - 1) continue;          // full
+                    _steamRefused.Remove(rid);
+                    link = HostLinks.AddSteam(rid);
+                    Plugin.Logger.LogInfo($"[NET] Steam P2P session with {rid} established");
+                }
                 if (msg.T == "ping")
                 {
                     // A client only pings while it is NOT connected. A ping on a

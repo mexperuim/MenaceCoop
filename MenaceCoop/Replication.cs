@@ -3192,6 +3192,8 @@ internal static class Replication
             case "hello":
             {
                 Plugin.Logger.LogInfo($"[NET] Partner hello: mod {m.Ver}, game {m.GVer ?? "?"}, name '{m.Name ?? "?"}'");
+                // Different game builds: no seat, so no save sync and no mission entry.
+                if (VersionGate.Refuse(m)) break;
                 if (CoopNet.Mode == CoopMode.Host)
                 {
                     int seat = Peers.Admit(m);
@@ -3201,12 +3203,13 @@ internal static class Replication
                 else
                     Peers.NoteHost(m);
                 bool modMismatch = m.Ver != Plugin.PluginVersion;
-                bool gameMismatch = !string.IsNullOrEmpty(m.GVer) && m.GVer != Plugin.GameFingerprint;
+                // Same version, different game files (another version never gets here).
+                bool gameMismatch = VersionGate.Compare(Plugin.GameFingerprint, m.GVer) == VersionGate.Verdict.SizeOnly;
                 if (gameMismatch)
                 {
-                    Plugin.Logger.LogError($"[NET] GAME VERSION MISMATCH: partner build {m.GVer}, you {Plugin.GameFingerprint}");
-                    CoopNet.Status = "GAME VERSION MISMATCH -- both must be on the same game build!";
-                    CoopRunner.ShowVersionWarning("DIFFERENT GAME VERSIONS -- update both to the same build; co-op will not work reliably", sticky: true);
+                    Plugin.Logger.LogError($"[NET] GAME FILES DIFFER: partner build {m.GVer}, you {Plugin.GameFingerprint}");
+                    CoopNet.Status = "GAME FILES DIFFER -- verify the game files in Steam on both machines";
+                    CoopRunner.ShowVersionWarning("SAME GAME VERSION BUT DIFFERENT GAME FILES -- verify the game files in Steam on both machines; co-op may not work reliably", sticky: true);
                 }
                 else if (modMismatch)
                 {

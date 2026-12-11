@@ -51,6 +51,14 @@ $Catalog = [ordered]@{
                    Host = @("PERKPROBE:H\] use 'active\.mod\.twin_heavy_machinegun"); Guest = @("scenario mgburst: '.*' from our tank") }   # the tank is the guest's
     rejoin    = @{ Scenario = "rejoin"; Rounds = 6; Save = "building_test"; Note = "guest drops mid-battle and rejoins"; Allow = @('SYNC PAUSE')
                    Host = @('\[TRACE:H\] r=3'); Guest = @('scenario rejoin: guest RECONNECTING', "Guest caught up with the host's battle") }
+    # First = a stage before the normal one: the guest starts with GuestArgs, must be
+    # refused with none of Deny logged, then restarts without them and must get in.
+    vermismatch = @{ Scenario = "none"; Rounds = 3; Save = "building_test"; Note = "a guest on another game version is refused, then joins and plays once it matches"
+                   First = @{ GuestArgs = @("-coop_fakever", "v0.0.1+1"); Host = @('\[VERSION\] REFUSED link', '\[VERSION\] Closed refused link'); Guest = @('\[VERSION\] BLOCKED', '\[VERSION\] Left the session')
+                              Deny = @('Sync save requested', '\[PEER\] .* -> seat', '\[FILE\] Incoming', '\[TRACE:G\]') }
+                   Host = @('\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
+    verunknown = @{ Scenario = "none"; Rounds = 3; Save = "building_test"; Note = "a guest whose game version cannot be read is NOT refused"
+                   GuestArgs = @("-coop_fakever", "unknown"); Host = @('\[VERSION\] Cannot compare', '\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
 }
 # Seen anywhere = FAIL, whatever else happened.
 $FailPatterns = @(
@@ -124,8 +132,31 @@ foreach ($name in $Tests) {
     $verdict = $null; $why = @()
     if (-not (Wait-Ready $rigs[0])) { $verdict = "FAIL"; $why += "host mod never reported loaded" }
     else {
-        Start-Rig $rigs[1] (@("-coop_guest", "127.0.0.1", "-coop_name", "M2-guest") + $common)
-        if (-not (Wait-Ready $rigs[1])) { $verdict = "FAIL"; $why += "guest mod never reported loaded" }
+        $guest = @("-coop_guest", "127.0.0.1", "-coop_name", "M2-guest") + $common
+        if ($t.First) {
+            $f = $t.First
+            Start-Rig $rigs[1] ($guest + $f.GuestArgs)
+            $until = (Get-Date).AddMinutes(5); $ok = $false
+            while (-not $ok -and (Get-Date) -lt $until) {
+                Start-Sleep 3
+                $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log"); $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log")
+                $ok = @($f.Host | Where-Object { $hl -notmatch $_ }).Count -eq 0 -and @($f.Guest | Where-Object { $gl -notmatch $_ }).Count -eq 0
+            }
+            if ($ok) { Start-Sleep 20; $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log"); $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log") }   # still quiet after it?
+            $denied = @($f.Deny | Where-Object { $hl -match $_ -or $gl -match $_ })
+            if (-not $ok) { $verdict = "FAIL"; $why += "first stage: expected lines never appeared" }
+            elseif ($denied.Count -gt 0) { $verdict = "FAIL"; $why += "first stage logged what it must not: $($denied -join ' | ')" }
+            $stageDir = Join-Path $outRoot $name; New-Item -ItemType Directory -Force $stageDir | Out-Null
+            $gl | Set-Content (Join-Path $stageDir "m2-first.log") -Encoding utf8
+            Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM2\\Menace\.exe$' } | Stop-Process -Force
+            Start-Sleep 3
+            Remove-Item (Join-Path $rigs[1] "MelonLoader\Latest.log") -Force -ErrorAction SilentlyContinue
+        }
+        if (-not $verdict) {
+            if ($t.GuestArgs) { $guest += $t.GuestArgs }
+            Start-Rig $rigs[1] $guest
+            if (-not (Wait-Ready $rigs[1])) { $verdict = "FAIL"; $why += "guest mod never reported loaded" }
+        }
     }
 
     $start = Get-Date
