@@ -76,7 +76,7 @@ Windows locks a loaded DLL and the copy would fail silently.
 
 The launcher writes each rig's settings (`UserData\MelonPreferences.cfg`,
 sections `[MenaceCoop_Network]` / `[MenaceCoop_Dev]`), copies the chosen test save
-into the shared Saves folder as `coop_test.save`, starts the host, waits until it
+into each rig's `UserData` as `coop_test.save`, starts the host, waits until it
 is listening, then starts the guests. With `-AutoPlay` the host's **UI autopilot**
 (`UiAutopilot.cs`) loads the campaign, opens planning, launches the mission, and
 every machine's **self-test** (`SelfTest.cs`, or the AutoCombat brain if installed)
@@ -226,8 +226,15 @@ mission autosaves there, evicts your oldest autosaves, and replaces `latest.save
 .\tools\Test-Saves.ps1 -Restore     # after it
 ```
 
-`-Restore` deletes only autosaves written after the backup, leaves any other new
-file alone (and lists it), and puts back everything the run changed.
+`-Restore` changes a file only when the rigs' logs prove our games wrote what is in
+it now, by name and SHA-256 (`[SAVEFILE] wrote <name> sha256=<hash>`,
+`SaveFileLog.cs`). It then puts your copy back from the backup, or deletes the file if
+there was none. An autosave the game logged as deleted is put back. Anything it cannot
+prove is left alone and listed, so saves you make while a test runs are safe, and a
+killed run may leave an autosave behind for you to delete.
+
+The starting campaign never goes into this folder: the launchers copy it to each rig's
+`UserData\coop_test.save`, and the rig loads it by full path.
 
 ---
 

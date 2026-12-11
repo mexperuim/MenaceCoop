@@ -2659,7 +2659,7 @@ internal static class DesyncDetector
         {
             _manualSave = BuildSnapshot(tm);
             _manualSaveKey = $"{tm.GetRound()}:{tm.GetActiveFactionID()}";
-            try { System.IO.File.WriteAllText(BattleSavePath(), _manualSaveKey + "\n" + _manualSave); } catch { }
+            try { System.IO.File.WriteAllText(BattleSavePath(), _manualSaveKey + "\n" + _manualSave); SaveFileLog.Wrote(BattleSavePath()); } catch { }
             Plugin.Logger.LogWarning($"[DESYNC] Battle state SAVED at turn {_manualSaveKey}");
             CoopNet.Status = $"Battle state saved (turn {_manualSaveKey})";
             CoopRunner.ShowDesyncWarning($"BATTLE STATE SAVED (turn {_manualSaveKey})");
@@ -2702,12 +2702,12 @@ internal static class DesyncDetector
             if (_manualSave != null)
             {
                 _manualSave = null; _manualSaveKey = null;
-                try { System.IO.File.Delete(BattleSavePath()); } catch { }
+                try { System.IO.File.Delete(BattleSavePath()); SaveFileLog.Deleted(BattleSavePath()); } catch { }
             }
             _checkpoint = BuildSnapshot(tm);
             _checkpointKey = $"round {round} start";
             _checkpointAt = UnityEngine.Time.realtimeSinceStartup;
-            try { System.IO.File.WriteAllText(CheckpointPath(), _checkpointKey + "\n" + _checkpoint); } catch { }
+            try { System.IO.File.WriteAllText(CheckpointPath(), _checkpointKey + "\n" + _checkpoint); SaveFileLog.Wrote(CheckpointPath()); } catch { }
             Plugin.Logger.LogInfo($"[DESYNC] Auto-saved battle state at the start of round {round} (previous round's save discarded)");
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[DESYNC] Round auto-save failed: {e.Message}"); }
@@ -2752,7 +2752,7 @@ internal static class DesyncDetector
             _checkpoint = BuildSnapshot(tm);
             _checkpointKey = key;
             _checkpointAt = UnityEngine.Time.realtimeSinceStartup;
-            try { System.IO.File.WriteAllText(CheckpointPath(), key + "\n" + _checkpoint); } catch { }
+            try { System.IO.File.WriteAllText(CheckpointPath(), key + "\n" + _checkpoint); SaveFileLog.Wrote(CheckpointPath()); } catch { }
             Plugin.Logger.LogInfo($"[DESYNC] Checkpoint captured at verified-good turn {key}");
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[DESYNC] Checkpoint capture failed: {e.Message}"); }

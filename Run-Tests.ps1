@@ -16,8 +16,9 @@ watchdog (-WatchdogMin, max 10) only reports a run that never got there; it is
 not a pass condition. Logs: _runs\tests-<date>\<test>\m1.log, m2.log ...
 Summary: _runs\tests-<date>\summary.txt. Exit code 0 = all PASS.
 
-The shared Saves folder is backed up before the battery and restored after it
-(tools\Test-Saves.ps1; DeveloperDocs/06-TESTING.md section 5).
+The shared Saves folder is backed up before the battery. Afterwards only files our
+games provably wrote are removed or put back (tools\Test-Saves.ps1;
+DeveloperDocs/06-TESTING.md section 5).
 #>
 param(
     [Parameter(Position = 0)][string[]]$Tests = @(),
@@ -83,7 +84,6 @@ $reserved = @(netsh int ipv4 show excludedportrange protocol=tcp |
     ForEach-Object { if ($_ -match '^\s*(\d+)\s+(\d+)') { ,@([int]$Matches[1], [int]$Matches[2]) } })
 while ($reserved | Where-Object { $coopPort -ge $_[0] -and $coopPort -le $_[1] }) { $coopPort++ }
 
-$savesDir = "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace\Saves"
 $stamp = Get-Date -Format "yyyy-MM-dd-HHmmss"
 & (Join-Path $PSScriptRoot "tools/Test-Saves.ps1") -Backup | Out-Host
 $saveBackup = (Get-ChildItem (Join-Path $PSScriptRoot "_SaveBackups") -Directory -Filter "pre-run-*" | Sort-Object Name | Select-Object -Last 1).FullName
@@ -109,12 +109,12 @@ function Wait-Ready($rig) {
 
 # ---- run ------------------------------------------------------------------------
 $results = @()
-$ourSaves = @()   # files our games wrote ([SAVEFILE] lines), removed at the end
 foreach ($name in $Tests) {
     $t = $Catalog[$name]
     Write-Host "`n=== $name : $($t.Note)" -ForegroundColor Cyan
     Stop-Rigs
-    Copy-Item (Join-Path $PSScriptRoot "testsave\$($t.Save).save") (Join-Path $savesDir "coop_test.save") -Force
+    # In the rigs' own UserData, never the Saves folder every MENACE shares.
+    foreach ($r in $rigs) { Copy-Item (Join-Path $PSScriptRoot "testsave\$($t.Save).save") (Join-Path $r "UserData\coop_test.save") -Force }
     foreach ($r in $rigs) { Remove-Item (Join-Path $r "MelonLoader\Latest.log") -Force -ErrorAction SilentlyContinue }
 
     $common = @("-coop_test", $t.Scenario, "-coop_rounds", "$($t.Rounds)", "-coop_players", "2",
@@ -157,22 +157,15 @@ foreach ($name in $Tests) {
     Stop-Rigs
     Copy-Item (Join-Path $rigs[0] "MelonLoader\Latest.log") "$dir\m1.log" -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $rigs[1] "MelonLoader\Latest.log") "$dir\m2.log" -ErrorAction SilentlyContinue
-    foreach ($m in [regex]::Matches((Read-Log "$dir\m1.log") + "`n" + (Read-Log "$dir\m2.log"), '\[SAVEFILE\] wrote (\S+)')) { $ourSaves += $m.Groups[1].Value }
     $secs = [int]((Get-Date) - $start).TotalSeconds
     $results += [pscustomobject]@{ Test = $name; Result = $verdict; Seconds = $secs; Why = ($why -join '; ') }
     Write-Host ("{0} {1} ({2}s) {3}" -f $verdict, $name, $secs, ($why -join '; ')) -ForegroundColor $(if ($verdict -eq "PASS") { "Green" } else { "Red" })
 }
 
-# ---- restore saves + summary ------------------------------------------------------
-# Remove the mission autosaves our own games wrote (named in their logs), unless the
-# backup holds a file of that name (then the restore below puts the original back).
-foreach ($n in ($ourSaves | Where-Object { $_ -match '^auto_' } | Sort-Object -Unique)) {
-    foreach ($f in @($n, [IO.Path]::ChangeExtension($n, ".jpg"))) {
-        $p = Join-Path $savesDir $f
-        if ((Test-Path $p) -and -not ($saveBackup -and (Test-Path (Join-Path $saveBackup $f)))) { Remove-Item $p -Force; Write-Host "  removed our $f" }
-    }
-}
-if ($saveBackup) { & (Join-Path $PSScriptRoot "tools/Test-Saves.ps1") -Restore -From $saveBackup | Out-Host }  # stopped early? tools\Test-Saves.ps1 -Restore
+# ---- clean up saves + summary ------------------------------------------------------
+# Only what these runs' logs prove our games wrote (Test-Saves.ps1 explains).
+# Stopped early? tools\Test-Saves.ps1 -Restore does the same from the rigs' logs.
+& (Join-Path $PSScriptRoot "tools/Test-Saves.ps1") -Restore -From $saveBackup -Logs $outRoot | Out-Host
 $summary = $results | Format-Table -AutoSize -Wrap | Out-String -Width 220
 $summary | Set-Content (Join-Path $outRoot "summary.txt") -Encoding utf8
 Write-Host $summary

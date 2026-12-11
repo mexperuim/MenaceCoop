@@ -28,7 +28,7 @@ internal static class SaveModCheck
     internal static void AfterSave(string filePath)
     {
         if (string.IsNullOrEmpty(filePath)) return;
-        try { File.WriteAllText(filePath + Ext, ModList.Local ?? ""); }
+        try { File.WriteAllText(filePath + Ext, ModList.Local ?? ""); SaveFileLog.Wrote(filePath + Ext); }
         catch (Exception e) { Plugin.Logger.LogWarning($"[MODS] Could not record the mod list beside '{Path.GetFileName(filePath)}': {e.Message}"); }
     }
 

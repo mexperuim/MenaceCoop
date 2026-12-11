@@ -288,6 +288,9 @@ public class Plugin : MelonMod
             typeof(StrategyMirrorPatches), typeof(InitialLeadersPatches),
             typeof(TurnControlPatches),
             typeof(UiAutopilotPatches), typeof(LegacySaveNoticePatches), typeof(TestSaveLogPatches),
+#if COOP_DEVTOOLS
+            typeof(TestSaveDeletePatches),
+#endif
             typeof(MapgenPatches),
             typeof(ReinforcementPatches),
             typeof(ContainerPatches),
