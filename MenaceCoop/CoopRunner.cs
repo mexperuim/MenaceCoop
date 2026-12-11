@@ -99,6 +99,8 @@ public class CoopRunner : MonoBehaviour
             }
         }
         AiPacing.Tick();
+        SaveFileLog.Tick();
+        UiAutopilot.TickLoadPinned();
         DeploySync.Tick();
         FogSync.Tick();
         FogTimingProbe.Tick();

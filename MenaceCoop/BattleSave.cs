@@ -72,6 +72,9 @@ internal static class BattleSave
             };
             foreach (var j in d.Journal) lines.Add("j=" + JsonSerializer.Serialize(j));
             File.WriteAllLines(DataPath, lines);
+            SaveFileLog.Wrote(SavePath);
+            SaveFileLog.Wrote(System.IO.Path.ChangeExtension(SavePath, ".jpg"));
+            SaveFileLog.Wrote(DataPath);
             Plugin.Logger.LogWarning($"[BATTLESAVE] Saved round {d.Round}: mission idx={d.MissionIdx}, {d.Journal.Count} journal entr{(d.Journal.Count == 1 ? "y" : "ies")}, snapshot {d.Snapshot.Length} chars");
             return true;
         }

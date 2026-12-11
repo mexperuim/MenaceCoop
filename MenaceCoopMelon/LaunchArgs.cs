@@ -24,6 +24,7 @@ namespace MenaceCoop;
 //   -coop_lag ms[,jitter]       simulated slow link (dev builds)
 //   -coop_loop                  chain into the next mission
 //   -coop_fakever V             report game version V to the partner (dev builds; VersionGate test)
+//   -coop_loadtest              load UserData\coop_test.save at the title (hand tests)
 //
 // DEV RIGS ONLY: ignored unless the _CoopModDev marker sits beside the game
 // (SelfTest.OnDevRig), so a player's shortcut can never switch the harness on.
@@ -78,6 +79,8 @@ internal static class LaunchArgs
                     if (int.TryParse(next, out int p)) { Plugin.SelfTestPlayers.Value = p; i++; Note("players " + p); } break;
                 case "-coop_loop":
                     Plugin.SelfTestLoopMissions.Value = true; Note("loop"); break;
+                case "-coop_loadtest":
+                    UiAutopilot.LoadPinnedAtTitle = true; Note("load the test save"); break;
                 case "-coop_lag":
 #if COOP_DEVTOOLS
                     if (next != null)
@@ -109,30 +112,3 @@ internal static class LaunchArgs
     private static void Note(string s) => Summary = Summary.Length == 0 ? s : Summary + ", " + s;
 }
 
-// Every save a test run writes is named in its log, so Run-Tests.ps1 can remove
-// exactly those files afterwards. The Saves folder is shared with the user and
-// other chats' rigs; "newer than the backup" cannot tell whose a file is.
-[HarmonyLib.HarmonyPatch]
-internal static class TestSaveLogPatches
-{
-    [HarmonyLib.HarmonyPatch(typeof(Il2CppMenace.Strategy.SaveSystem), nameof(Il2CppMenace.Strategy.SaveSystem.Save))]
-    [HarmonyLib.HarmonyPostfix]
-    private static void AfterSave(string _filePath)
-    {
-        if (LaunchArgs.Summary.Length == 0) return;   // test runs only
-        try
-        {
-            string name = System.IO.Path.GetFileName(_filePath ?? "");
-            if (name.Length == 0)
-            {
-                // Autosaves pass no path; the game names the file. It is the newest one.
-                var dir = new System.IO.DirectoryInfo(System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "Saves"));
-                System.IO.FileInfo newest = null;
-                foreach (var f in dir.GetFiles("*.save")) if (newest == null || f.LastWriteTimeUtc > newest.LastWriteTimeUtc) newest = f;
-                if (newest != null && (System.DateTime.UtcNow - newest.LastWriteTimeUtc).TotalSeconds < 10) name = newest.Name;
-            }
-            Plugin.Logger.LogInfo($"[SAVEFILE] wrote {name}");
-        }
-        catch { }
-    }
-}

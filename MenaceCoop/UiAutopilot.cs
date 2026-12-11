@@ -106,6 +106,37 @@ internal static class UiAutopilot
         return false;
     }
 
+    // THE PINNED TEST SAVE LIVES IN THE RIG'S OWN UserData, not in the Saves folder
+    // every MENACE on the PC shares, and is loaded by full path. There is no
+    // fallback: "the latest save" is the user's own campaign, opened without its
+    // mods, and a rig must never load that.
+    private static bool LoadPinned()
+    {
+        string path = System.IO.Path.Combine(MelonLoader.Utils.MelonEnvironment.UserDataDirectory, "coop_test.save");
+        try
+        {
+            if (SaveSystem.TryGetSaveState(path, out var save) && save != null)
+            {
+                Plugin.Logger.LogInfo($"[UIAUTO] loading pinned test save '{path}'");
+                SaveSystem.Load(save);
+                return true;
+            }
+            Plugin.Logger.LogError($"[UIAUTO] no readable test save at '{path}' -- the launcher puts it there");
+        }
+        catch (Exception e) { Plugin.Logger.LogError($"[UIAUTO] could not load '{path}': {e.Message}"); }
+        return false;
+    }
+
+    // -coop_loadtest: a hand test starts from the same save, loaded once at the
+    // title screen. Set only by LaunchArgs, so only on a dev rig.
+    internal static bool LoadPinnedAtTitle;
+    internal static void TickLoadPinned()
+    {
+        if (!LoadPinnedAtTitle || !CoopRunner.TitleScreenUp()) return;
+        LoadPinnedAtTitle = false;
+        LoadPinned();
+    }
+
     private static bool HasActiveOperation()
     {
         try
@@ -419,36 +450,9 @@ internal static class UiAutopilot
             {
                 if (_loadRequested) return;
 
-                // PREFER THE PINNED BASELINE. Loading "the latest save" made
-                // every run start from wherever the previous run left the
-                // campaign -- so runs drifted until the operation had no
-                // missions left and the harness could not reach combat at all.
-                // coop_test.save is a fixed starting point, restored before each
-                // run, so runs are comparable.
-                SaveState save = null;
-                try
-                {
-                    // Build the path from the save folder directly --
-                    // GetSaveFilePath did not resolve this name and the pinned
-                    // save was silently skipped in favour of "latest".
-                    string pinned = System.IO.Path.Combine(
-                        SaveSystem.GetAndCreateSaveFileFolderPath(), "coop_test.save");
-                    if (SaveSystem.TryGetSaveState(pinned, out var s) && s != null)
-                    {
-                        save = s;
-                        Plugin.Logger.LogInfo("[UIAUTO] loading pinned test save 'coop_test.save'");
-                    }
-                }
-                catch { }
-
-                if (save == null && SaveSystem.TryGetLatestSaveState(out var latest) && latest != null)
-                {
-                    save = latest;
-                    Plugin.Logger.LogInfo("[UIAUTO] no pinned test save -- loading latest");
-                }
-
-                if (save != null) { _loadRequested = true; SaveSystem.Load(save); }
-                else Plugin.Logger.LogWarning("[UIAUTO] no save to load");
+                // A fixed starting point, so runs are comparable.
+                _loadRequested = true;
+                if (!LoadPinned()) StopWithReason("the pinned test save did not load");
                 return;
             }
 

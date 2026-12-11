@@ -162,9 +162,11 @@ internal static class SaveTransfer
                 return;
             }
             File.Copy(dest, dest + ".coopbak", true);
+            SaveFileLog.Wrote(dest + ".coopbak");
             Plugin.Logger.LogInfo($"[FILE] Backed up existing {name} to {name}.coopbak");
         }
         File.WriteAllBytes(dest, f.Buf);
+        SaveFileLog.Wrote(dest);
         CompletedFiles.Add(name);
         CoopNet.Status = $"Received '{name}'";
         Plugin.Logger.LogInfo($"[FILE] Wrote {dest} ({f.Buf.LongLength} bytes)");

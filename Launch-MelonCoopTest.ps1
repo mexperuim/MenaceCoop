@@ -37,8 +37,8 @@ param(
     # messages this long (+ up to -JitterMs random). Round trip ~ 2x LatencyMs.
     [int]$LatencyMs = 0,
     [int]$JitterMs = 0,
-    # Which testsave\<name>.save the harness starts from (copied in as coop_test.save,
-    # the name UiAutopilot loads): building_test, pirate_test or alien_test.
+    # Which testsave\<name>.save the harness starts from (copied into the
+    # rigs' UserData as coop_test.save): building_test, pirate_test or alien_test.
     [string]$Save = "building_test",
     # v5: 2-4 players. 3 adds MenaceM3, 4 adds MenaceM4 (user 2026-10-02: the
     # machine can run 4 after all; tests run at 4).
@@ -94,10 +94,11 @@ if ($screenArgs.Count -gt 0) { $screenSplat.ArgumentList = $screenArgs }
 # gates SelfTestAutoPlay on a _CoopModDev folder beside the game; without it on
 # the GUEST, the guest takes control and never moves its units, which presents
 # as a host stuck on "ctrl=them mine=0 theirs=2" with no error anywhere.
-if ($AutoPlay) {
+# Hand tests need it too: -coop_loadtest and the [SAVEFILE] log are gated on it.
+if ($all.Count -gt 0) {
     foreach ($i in $all) {
         if (Test-Path "$i\_CoopModDev") { continue }
-        Write-Host "Creating dev-rig marker in $i (autoplay is gated on it)." -ForegroundColor Yellow
+        Write-Host "Creating dev-rig marker in $i (the dev harness is gated on it)." -ForegroundColor Yellow
         New-Item -ItemType Directory -Force "$i\_CoopModDev" | Out-Null
     }
 }
@@ -114,9 +115,9 @@ Write-Host "=== MenaceCoop v$modVer (MelonLoader) ===" -ForegroundColor Cyan
 # Only THIS rig (MenaceM1-M4) and the user's own installs (Menace, Menace2) block
 # a launch. Other installs (e.g. MenaceMC1) are other sessions' rigs: warn, never
 # close them -- -Force below only ever stops the blocking set (user, 2026-10-30).
-$all = @(Get-Process Menace -ErrorAction SilentlyContinue)
-$running = @($all | Where-Object { $_.Path -match '\\(MenaceM[1-4]|Menace|Menace2)\\Menace\.exe$' })
-$others = @($all | Where-Object { $running -notcontains $_ })
+$procs = @(Get-Process Menace -ErrorAction SilentlyContinue)
+$running = @($procs | Where-Object { $_.Path -match '\\(MenaceM[1-4]|Menace|Menace2)\\Menace\.exe$' })
+$others = @($procs | Where-Object { $running -notcontains $_ })
 foreach ($o in $others) { Write-Host "Note: another rig is running ($($o.Path)) -- left alone; it shares the Saves folder." -ForegroundColor DarkYellow }
 if ($running.Count -gt 0) {
     if (-not $Force) {
@@ -136,20 +137,21 @@ if (-not (Get-Process steam -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-# Restore the pinned test save so every run starts from an identical campaign
-# state. Without this each run inherits the previous run's progress and the
-# operation eventually has no missions left to launch.
-# NOTE: every install shares this one Saves folder.
+# Put the pinned test save in every rig's OWN UserData, so each run starts from the
+# same campaign. Never in the Saves folder: every MENACE on the PC shares that one.
+# With -AutoPlay the harness loads it; in a hand test the host loads it at the title
+# (-coop_loadtest). With -NoConnect that happens only if you pass -Save.
 $baseline = Join-Path $PSScriptRoot "testsave\$Save.save"
-$savesDir = "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace\Saves"
 if (-not (Test-Path $baseline)) {
     Write-Host "No test save $baseline" -ForegroundColor Red
     exit 1
 }
-if (Test-Path $savesDir) {
-    Copy-Item $baseline (Join-Path $savesDir "coop_test.save") -Force
-    Write-Host "Pinned test save '$Save' restored as coop_test.save." -ForegroundColor DarkGray
-}
+foreach ($i in $all) { Copy-Item $baseline (Join-Path $i "UserData\coop_test.save") -Force }
+Write-Host "Pinned test save '$Save' placed in each rig's UserData." -ForegroundColor DarkGray
+$hostArgs = $screenArgs
+if (-not $AutoPlay -and (-not $NoConnect -or $PSBoundParameters.ContainsKey('Save'))) { $hostArgs = $screenArgs + @("-coop_loadtest") }
+$hostSplat = @{}
+if ($hostArgs.Count -gt 0) { $hostSplat.ArgumentList = $hostArgs }
 
 # --- port -------------------------------------------------------------------
 # Hyper-V / WSL reserve TCP blocks that move on every reboot; 2026-10-04 one
@@ -249,7 +251,7 @@ if ($Players -ge 4) { Set-CoopPrefs $g3 "Guest" "M4-guest" }
 Write-Host "Settings written (host=MenaceM1, guest=MenaceM2$(if ($Players -ge 3) { ', guest2=MenaceM3' })$(if ($Players -ge 4) { ', guest3=MenaceM4' }), AutoPlay=$AutoPlay)." -ForegroundColor DarkGray
 
 Write-Host "Starting HOST (MenaceM1)..." -ForegroundColor Cyan
-Start-Process (Join-Path $h "Menace.exe") -WorkingDirectory $h @screenSplat
+Start-Process (Join-Path $h "Menace.exe") -WorkingDirectory $h @hostSplat
 if (-not (Wait-ModReady $h "HOST")) { exit 1 }
 
 if ($HostOnly) {
