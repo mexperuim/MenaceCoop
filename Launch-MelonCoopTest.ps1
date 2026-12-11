@@ -27,7 +27,6 @@ param(
     # 127.0.0.1 on the others by hand. Implies -Manual.
     [switch]$NoConnect,
     [switch]$HostOnly,
-    [switch]$SaveRedirect,  # EXPERIMENT: rigs save into their own UserData\coop_rigsaves (dev build)
     [switch]$Force,
     [switch]$Loop,          # chain into the next mission instead of stopping after one
     [switch]$NoCombatCorrect, # snapshot logs suppression/morale/stance/facing drift but does not write it
@@ -87,7 +86,9 @@ if ($Players -ge 4) {
 # regardless of what either install last wrote.
 $screenArgs = if ($Fullscreen) { @() }
               else { @("-screen-fullscreen", "0", "-screen-width", "$Width", "-screen-height", "$Height") }
-if ($SaveRedirect) { $screenArgs += "-coop_saveredirect" }
+# Ties each rig's save guard line to this launch (SaveGuard.cs).
+$run = New-RunId
+$screenArgs += @("-coop_run", $run)
 # Start-Process refuses an EMPTY -ArgumentList, so -Fullscreen (no args) passes none at all.
 $screenSplat = @{}
 if ($screenArgs.Count -gt 0) { $screenSplat.ArgumentList = $screenArgs }
@@ -148,6 +149,7 @@ if (-not (Test-Path $baseline)) {
     Write-Host "No test save $baseline" -ForegroundColor Red
     exit 1
 }
+if ($AutoPlay) { foreach ($i in $all) { Clear-RigSaves $i } }   # a hand test keeps its own saves
 foreach ($i in $all) { Copy-Item $baseline (Join-Path $i "UserData\coop_test.save") -Force }
 Write-Host "Pinned test save '$Save' placed in each rig's UserData." -ForegroundColor DarkGray
 $hostArgs = $screenArgs
@@ -224,6 +226,10 @@ function Set-CoopPrefs($install, $mode, $name) {
 # Waiting on anything written earlier matches a STALE log from the previous run
 # and sails on while the game is still booting.
 function Wait-ModReady($install, $label) {
+    if (-not (Wait-SaveGuard $install $run)) {
+        Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' } | Stop-Process -Force
+        throw "$label did not prove it saves to its own folder (a dev build is needed). Rigs closed."
+    }
     $log = Join-Path $install "MelonLoader\Latest.log"
     $deadline = (Get-Date).AddSeconds(300)
     while ((Get-Date) -lt $deadline) {

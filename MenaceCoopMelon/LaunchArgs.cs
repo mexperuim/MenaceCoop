@@ -25,7 +25,7 @@ namespace MenaceCoop;
 //   -coop_loop                  chain into the next mission
 //   -coop_fakever V             report game version V to the partner (dev builds; VersionGate test)
 //   -coop_loadtest              load UserData\coop_test.save at the title (hand tests)
-//   -coop_saveredirect          save into UserData\coop_rigsaves (dev builds; SaveRedirect.cs)
+//   -coop_run ID                tag for this start, repeated in the [SAVEGUARD] OK line
 //
 // DEV RIGS ONLY: ignored unless the _CoopModDev marker sits beside the game
 // (SelfTest.OnDevRig), so a player's shortcut can never switch the harness on.
@@ -80,12 +80,11 @@ internal static class LaunchArgs
                     if (int.TryParse(next, out int p)) { Plugin.SelfTestPlayers.Value = p; i++; Note("players " + p); } break;
                 case "-coop_loop":
                     Plugin.SelfTestLoopMissions.Value = true; Note("loop"); break;
-                case "-coop_saveredirect":
+                case "-coop_run":
 #if COOP_DEVTOOLS
-                    SaveRedirect.Requested = true; Note("[DEVTOOLS] redirect saves");
-#else
-                    Plugin.Logger.LogWarning("[ARGS] -coop_saveredirect needs a dev build");
+                    if (next != null) SaveGuard.RunId = next;
 #endif
+                    if (next != null) i++;
                     break;
                 case "-coop_loadtest":
                     UiAutopilot.LoadPinnedAtTitle = true; Note("load the test save"); break;

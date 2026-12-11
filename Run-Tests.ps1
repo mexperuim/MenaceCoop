@@ -24,7 +24,6 @@ param(
     [Parameter(Position = 0)][string[]]$Tests = @(),
     [switch]$List,
     [switch]$Lag,                 # 250+150 ms simulated link on every machine (dev build)
-    [switch]$SaveRedirect,        # EXPERIMENT: rigs save into their own UserData\coop_rigsaves (dev build)
     [int]$WatchdogMin = 10,
     [switch]$Force                # close a running Menace / Menace2 (someone may be playing!)
 )
@@ -105,10 +104,11 @@ function Read-Log($p) {
     $fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite')
     try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
 }
-# Name + hash of every file in the shared Saves folder, to see what a run did to it.
+# Name + hash of every shared file a rig could change, to see what a run did to them.
 function Get-SavesState {
     $h = @{}
-    foreach ($f in Get-ChildItem -LiteralPath "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace\Saves" -File) {
+    $shared = "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace"
+    foreach ($f in @(Get-ChildItem -LiteralPath "$shared\Saves" -File) + @(Get-Item -LiteralPath "$shared\settings.cfg" -ErrorAction SilentlyContinue)) {
         $h[$f.Name] = try { (Get-FileHash -LiteralPath $f.FullName -ErrorAction Stop).Hash } catch { "in use" }
     }
     $h
@@ -125,7 +125,7 @@ function Wait-Ready($rig) {
 }
 
 # ---- run ------------------------------------------------------------------------
-$results = @()
+$results = @(); $abort = $false
 foreach ($name in $Tests) {
     $t = $Catalog[$name]
     Write-Host "`n=== $name : $($t.Note)" -ForegroundColor Cyan
@@ -138,32 +138,34 @@ foreach ($name in $Tests) {
                 "-coop_port", "$coopPort", "-coop_password", "rig-test-password")
     if ($Lag) { $common += @("-coop_lag", "250,150") }
     $wantH = @($t.Host); $wantG = @($t.Guest)
-    if ($SaveRedirect) {
-        $common += "-coop_saveredirect"
-        foreach ($r in $rigs) { Remove-Item (Join-Path $r "UserData\coop_rigsaves\*") -Force -ErrorAction SilentlyContinue }
-        # It must be on, catch the mission autosave, and the guest must really receive
-        # the files (on a shared folder it only ever found them "already identical").
-        $wantH += @('\[SAVEREDIRECT\] \[DEVTOOLS\] ON', '\[SAVEREDIRECT\] .* Auto save ', '\[SESSION\] Battle save ')
-        $wantG += @('\[SAVEREDIRECT\] \[DEVTOOLS\] ON', '\[FILE\] Wrote .*MenaceM2.*coop_rigsaves.*auto_.*\.save')
-    }
+    # Each rig has its own save folder (SaveGuard.cs), so the mission autosave must be
+    # made there and the guest must really receive it: "already identical" proves nothing.
+    foreach ($r in $rigs) { Clear-RigSaves $r }
+    $wantH += @('\[SAVEFILE\] wrote auto_', '\[SESSION\] Battle save ')
+    $wantG += @('\[FILE\] Wrote .*MenaceM2.*coop_rigsaves.*auto_.*\.save')
+    $noGuard = "did not prove it saves to its own folder (a dev build is needed) -- all rigs closed, battery stopped"
     $savesBefore = Get-SavesState
-    Start-Rig $rigs[0] (@("-coop_host", "-coop_name", "M1-host") + $common)
-    $verdict = $null; $why = @()
-    if (-not (Wait-Ready $rigs[0])) { $verdict = "FAIL"; $why += "host mod never reported loaded" }
+    $verdict = $null; $why = @(); $run = New-RunId
+    Start-Rig $rigs[0] (@("-coop_host", "-coop_name", "M1-host", "-coop_run", $run) + $common)
+    if (-not (Wait-SaveGuard $rigs[0] $run)) { Stop-Rigs; $abort = $true; $verdict = "FAIL"; $why += "host $noGuard" }
+    elseif (-not (Wait-Ready $rigs[0])) { $verdict = "FAIL"; $why += "host mod never reported loaded" }
     else {
         $guest = @("-coop_guest", "127.0.0.1", "-coop_name", "M2-guest") + $common
         if ($t.First) {
             $f = $t.First
-            Start-Rig $rigs[1] ($guest + $f.GuestArgs)
+            $run = New-RunId
+            Start-Rig $rigs[1] ($guest + $f.GuestArgs + @("-coop_run", $run))
+            if (-not (Wait-SaveGuard $rigs[1] $run)) { Stop-Rigs; $abort = $true; $verdict = "FAIL"; $why += "guest $noGuard" }
             $until = (Get-Date).AddMinutes(5); $ok = $false
-            while (-not $ok -and (Get-Date) -lt $until) {
+            while (-not $abort -and -not $ok -and (Get-Date) -lt $until) {
                 Start-Sleep 3
                 $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log"); $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log")
                 $ok = @($f.Host | Where-Object { $hl -notmatch $_ }).Count -eq 0 -and @($f.Guest | Where-Object { $gl -notmatch $_ }).Count -eq 0
             }
             if ($ok) { Start-Sleep 20; $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log"); $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log") }   # still quiet after it?
             $denied = @($f.Deny | Where-Object { $hl -match $_ -or $gl -match $_ })
-            if (-not $ok) { $verdict = "FAIL"; $why += "first stage: expected lines never appeared" }
+            if ($abort) { }
+            elseif (-not $ok) { $verdict = "FAIL"; $why += "first stage: expected lines never appeared" }
             elseif ($denied.Count -gt 0) { $verdict = "FAIL"; $why += "first stage logged what it must not: $($denied -join ' | ')" }
             $stageDir = Join-Path $outRoot $name; New-Item -ItemType Directory -Force $stageDir | Out-Null
             $gl | Set-Content (Join-Path $stageDir "m2-first.log") -Encoding utf8
@@ -173,8 +175,10 @@ foreach ($name in $Tests) {
         }
         if (-not $verdict) {
             if ($t.GuestArgs) { $guest += $t.GuestArgs }
-            Start-Rig $rigs[1] $guest
-            if (-not (Wait-Ready $rigs[1])) { $verdict = "FAIL"; $why += "guest mod never reported loaded" }
+            $run = New-RunId
+            Start-Rig $rigs[1] ($guest + @("-coop_run", $run))
+            if (-not (Wait-SaveGuard $rigs[1] $run)) { Stop-Rigs; $abort = $true; $verdict = "FAIL"; $why += "guest $noGuard" }
+            elseif (-not (Wait-Ready $rigs[1])) { $verdict = "FAIL"; $why += "guest mod never reported loaded" }
         }
     }
 
@@ -208,14 +212,15 @@ foreach ($name in $Tests) {
     Copy-Item (Join-Path $rigs[0] "MelonLoader\Latest.log") "$dir\m1.log" -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $rigs[1] "MelonLoader\Latest.log") "$dir\m2.log" -ErrorAction SilentlyContinue
     $secs = [int]((Get-Date) - $start).TotalSeconds
-    if ($SaveRedirect) {
-        # Nothing of ours may reach the shared folder, and nothing there may disappear.
-        $savesAfter = Get-SavesState
-        $changed = @(@($savesBefore.Keys) + @($savesAfter.Keys) | Sort-Object -Unique | Where-Object { $savesBefore[$_] -ne $savesAfter[$_] })
-        if ($changed.Count -gt 0) { $verdict = "FAIL"; $why += "shared Saves folder changed (redirect bypassed, or someone else saved): $($changed -join ', ')" }
-    }
+    # Nothing of ours may reach the shared files, and nothing there may disappear.
+    $savesAfter = Get-SavesState
+    $changed = @(@($savesBefore.Keys) + @($savesAfter.Keys) | Sort-Object -Unique | Where-Object { $savesBefore[$_] -ne $savesAfter[$_] })
+    if ($changed.Count -gt 0) { $verdict = "FAIL"; $why += "SHARED FILES CHANGED (save guard bypassed, or another MENACE wrote them): $($changed -join ', ')" }
+    elseif (-not $abort) { Write-Host "  shared files unchanged: $($savesBefore.Count) files" -ForegroundColor DarkGray }
+    if ($verdict -eq "PASS" -and -not (Test-Path (Join-Path $rigs[0] "UserData\coop_rigsaves\latest.save"))) { $verdict = "FAIL"; $why += "no latest.save in the host's own folder: where did it go?" }
     $results += [pscustomobject]@{ Test = $name; Result = $verdict; Seconds = $secs; Why = ($why -join '; ') }
     Write-Host ("{0} {1} ({2}s) {3}" -f $verdict, $name, $secs, ($why -join '; ')) -ForegroundColor $(if ($verdict -eq "PASS") { "Green" } else { "Red" })
+    if ($abort) { break }
 }
 
 # ---- clean up saves + summary ------------------------------------------------------

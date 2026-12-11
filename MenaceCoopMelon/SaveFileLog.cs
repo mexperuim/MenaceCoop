@@ -27,8 +27,8 @@ namespace MenaceCoop;
 // its name (auto_yyyyMMdd_HHmmss) is the time of that call, and it is the only
 // such file. Two candidates (another MENACE saved in the same moment) = no claim.
 //
-// This stands on its own: SaveRedirect.cs (an experiment, off by default) may keep
-// saves out of the shared folder altogether, and the lines are logged either way.
+// The second line of defence: SaveGuard.cs keeps a rig out of the shared folder
+// altogether, and these lines are logged either way.
 //
 // Dev rigs only (SelfTest.OnDevRig); a player's install logs and tracks nothing.
 internal static class SaveFileLog
@@ -60,9 +60,9 @@ internal static class SaveFileLog
     internal static void Deleted(string path)
     {
         // "deleted" makes the cleanup put a file back into the SHARED folder, so a
-        // file of a redirected rig must not be named.
+        // file in a rig's own folder must not be named.
 #if COOP_DEVTOOLS
-        if (SaveRedirect.Folder != null && path != null && path.StartsWith(SaveRedirect.Folder, StringComparison.OrdinalIgnoreCase)) return;
+        if (SaveGuard.IsInside(path)) return;
 #endif
         if (SelfTest.OnDevRig) Plugin.Logger.LogInfo($"[SAVEFILE] deleted {Path.GetFileName(path)}");
     }

@@ -338,6 +338,9 @@ public class Plugin : MelonMod
         ApiCheck.CheckPrimitives(GameFingerprint);
 
         var harmony = HarmonyInstance ?? new HarmonyLib.Harmony(PluginGuid);
+#if COOP_DEVTOOLS
+        SaveGuard.Install(harmony);   // first: nothing may save before it
+#endif
         foreach (var cls in patchClasses) SafePatch(harmony, cls);
 
         // AFTER, necessarily: it compares what the attributes asked for against
@@ -348,9 +351,6 @@ public class Plugin : MelonMod
         // Every patch method by name, from Harmony itself (user 2026-10-04).
         MenaceShared.PatchReport.Log(harmony, typeof(Plugin).Assembly,
             s => Logger.LogInfo(s), s => Logger.LogError(s));
-#if COOP_DEVTOOLS
-        SaveRedirect.Apply(harmony);
-#endif
 
         // A client connects only once the title screen is up, as a player would
         // from the co-op panel (r105: a relaunched client auto-connected during
@@ -369,6 +369,10 @@ public class Plugin : MelonMod
     // The per-frame runner is an injected MonoBehaviour, exactly as under BepInEx.
     // Created at LATE init: Unity's first 'Start' has run by then, which is what
     // BepInEx's AddComponent<T>() waited for.
+#if COOP_DEVTOOLS
+    public override void OnUpdate() => SaveGuard.Check();
+#endif
+
     public override void OnLateInitializeMelon()
     {
         try

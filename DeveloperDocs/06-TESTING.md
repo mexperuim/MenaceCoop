@@ -236,9 +236,13 @@ killed run may leave an autosave behind for you to delete.
 The starting campaign never goes into this folder: the launchers copy it to each rig's
 `UserData\coop_test.save`, and the rig loads it by full path.
 
-**Experiment:** `-SaveRedirect` on either launcher makes the rigs save into their own
-`UserData\coop_rigsaves` (`SaveRedirect.cs`, dev builds). `Run-Tests.ps1` then also
-fails a test if the shared folder changed at all. Not proven in game yet.
+**Rigs keep out of this folder** (`SaveGuard.cs`, dev builds on a rig, always on): the
+engine's save folder becomes `<rig>\UserData\coop_rigsaves`, one per rig, and rigs do not
+write the shared `settings.cfg`. A rig asks the engine where it would save on its first
+frame and quits if that is anywhere else; the launchers close every rig that has not
+logged `[SAVEGUARD] [DEVTOOLS] OK`, so release builds cannot be run through them.
+`Run-Tests.ps1` also fails a test if any shared file changed. The hash cleanup above is
+the second line of defence. Not proven in game yet.
 
 ---
 

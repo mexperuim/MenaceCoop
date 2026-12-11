@@ -44,7 +44,8 @@ internal static class SaveTransfer
         get
         {
 #if COOP_DEVTOOLS
-            if (SaveRedirect.Folder != null) return SaveRedirect.Folder;
+            // Never the fallback below on a rig: that is the shared folder.
+            if (SaveGuard.Folder != null) return SaveGuard.Folder;
 #endif
             try
             {
