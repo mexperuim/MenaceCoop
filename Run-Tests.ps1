@@ -23,6 +23,7 @@ DeveloperDocs/06-TESTING.md section 5).
 param(
     [Parameter(Position = 0)][string[]]$Tests = @(),
     [switch]$List,
+    [switch]$Shots,               # pictures of every screen and round, and a ground check each round (RigShots.cs)
     [switch]$Lag,                 # 250+150 ms simulated link on every machine (dev build)
     [switch]$OldSave,             # every test on building_test (made before 0.8): do old campaigns still work?
     [int]$WatchdogMin = 10,
@@ -49,7 +50,7 @@ $Catalog = [ordered]@{
                    Host = @('scenario strike \(host\): after .*: uses \d+ -> \d+'); Guest = @("\[OCI\] Replayed partner's") }
     acid      = @{ Scenario = "acid";  Rounds = 4; Save = "coop_mid"; Note = "an acid spitter is spawned on both and acts (#85)"
                    Host = @("scenario acid: spawning 'enemy\.alien_acid"); Guest = @("\[SPAWNED\] enemy\.alien_acid") }
-    mgburst   = @{ Scenario = "mbt,mgburst"; Rounds = 4; Save = "coop_mid"; Note = "twin-MG suppressive burst from a guest-owned tank (#90)"
+    mgburst   = @{ Scenario = "mbt,mgburst"; Rounds = 4; Save = "building_test"; Old = $true; Note = "twin-MG suppressive burst from a guest-owned tank (#90)"
                    Host = @("PERKPROBE:H\] use 'active\.mod\.twin_heavy_machinegun"); Guest = @("scenario mgburst: '.*' from our tank") }   # the tank is the guest's
     rejoin    = @{ Scenario = "rejoin"; Rounds = 6; Save = "coop_mid"; Note = "guest drops mid-battle and rejoins"; Allow = @('SYNC PAUSE')
                    Host = @('\[TRACE:H\] r=3'); Guest = @('scenario rejoin: guest RECONNECTING', "Guest caught up with the host's battle") }
@@ -65,7 +66,7 @@ $Catalog = [ordered]@{
 # Seen anywhere = FAIL, whatever else happened.
 $FailPatterns = @(
     'MissingMethodException', 'Method not found', 'MissingFieldException', 'TypeLoadException', 'EntryPointNotFound',
-    'NOT APPLIED', 'DID NOT APPLY', 'patch report could not complete', '\[TICK\] ', 'SYNC PAUSE', 'never resolved'
+    'mbt: no vehicle leader', 'NOT APPLIED', 'DID NOT APPLY', 'patch report could not complete', '\[TICK\] ', 'SYNC PAUSE', 'never resolved'
 )
 # The run is over (judge it now) once any of these appear on the host.
 $EndPatterns = @('Mission finished', 'abandon')
@@ -84,7 +85,8 @@ $rigs = @(1, 2) | ForEach-Object { Get-RigPath $_ }
 foreach ($r in $rigs) { if (-not (Test-Path "$r\Menace.exe")) { throw "No rig at $r (tools\New-Rig.ps1)" } }
 if ($OldSave) { foreach ($t in $Tests) { $Catalog[$t].Save = "building_test" } }
 foreach ($s in @($Tests | ForEach-Object { $Catalog[$_].Save } | Select-Object -Unique)) {
-    Assert-CurrentSave (Join-Path $PSScriptRoot "testsave\$s.save") $rigs[0] -Old:$OldSave
+    # Old = the test needs a crew no current save has: mgburst needs a vehicle leader.
+    Assert-CurrentSave (Join-Path $PSScriptRoot "testsave\$s.save") $rigs[0] -Old:($OldSave -or @($Tests | Where-Object { $Catalog[$_].Save -eq $s -and $Catalog[$_].Old }).Count -gt 0)
 }
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running -- no mods would load." }
 $users = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\(Menace|Menace2)\\Menace\.exe$' })
@@ -141,6 +143,7 @@ foreach ($name in $Tests) {
 
     $common = @("-coop_test", $t.Scenario, "-coop_rounds", "$($t.Rounds)", "-coop_players", "2",
                 "-coop_port", "$coopPort", "-coop_password", "rig-test-password")
+    if ($Shots) { $common += "-coop_shots" }
     if ($Lag) { $common += @("-coop_lag", "250,150") }
     $wantH = @($t.Host); $wantG = @($t.Guest)
     # Each rig has its own save folder (SaveGuard.cs), so the mission autosave must be

@@ -55,7 +55,7 @@ internal static class UiAutopilot
     private static bool _resultStopLogged;
     private static float _screenSince;
 
-    private static string TopScreen()
+    internal static string TopScreen()
     {
         try
         {

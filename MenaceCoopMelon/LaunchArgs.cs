@@ -26,6 +26,7 @@ namespace MenaceCoop;
 //   -coop_fakever V             report game version V to the partner (dev builds; VersionGate test)
 //   -coop_loadtest              load UserData\coop_test.save at the title (hand tests)
 //   -coop_sound                 keep the rig's sound (dev builds mute it)
+//   -coop_shots                 pictures of every screen and round (dev builds; RigShots.cs)
 //   -coop_run ID                tag for this start, repeated in the [SAVEGUARD] OK line
 //
 // DEV RIGS ONLY: ignored unless the _CoopModDev marker sits beside the game
@@ -84,6 +85,11 @@ internal static class LaunchArgs
                 case "-coop_sound":
 #if COOP_DEVTOOLS
                     RigQuiet.KeepSound = true; Note("[DEVTOOLS] sound on");
+#endif
+                    break;
+                case "-coop_shots":
+#if COOP_DEVTOOLS
+                    RigShots.On = true; Note("[DEVTOOLS] pictures");
 #endif
                     break;
                 case "-coop_run":

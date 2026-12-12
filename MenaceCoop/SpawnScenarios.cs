@@ -235,7 +235,9 @@ internal static class SpawnScenarios
                 if (a == null || a.IsDying() || !Ownership.IsKnownPlayerUnit(a) || ContainerSync.IsContained(a)) continue;
                 string n = DesyncDetector.TemplateNameOf(a);
                 if (!Ownership.IsLocal(a) && n.StartsWith("player_squad.") && a.GetMorale() > 1f) victim ??= a;
-                if (Ownership.IsLocal(a) && n.Contains("pike") && !a.IsTurnDone()) pike ??= a;
+                // Any squad of the host's will do (it is granted the skill); Pike if he is
+                // one, as in building_test. New saves have other crews.
+                if (Ownership.IsLocal(a) && n.StartsWith("player_squad.") && !a.IsTurnDone() && (pike == null || n.Contains("pike"))) pike = a;
             }
             catch { }
         }
@@ -253,7 +255,7 @@ internal static class SpawnScenarios
             return;
         }
         var skill = pike.GetSkills()?.GetSkillByID(_rallySkill, null)?.TryCast<Menace.Tactical.Skills.Skill>();
-        if (skill == null) { if (++_rallyStep >= 3) Plugin.Logger.LogWarning($"[DEBUG] scenario rally: '{_rallySkill}' not on Pike"); return; }
+        if (skill == null) { if (++_rallyStep >= 3) Plugin.Logger.LogWarning($"[DEBUG] scenario rally: '{_rallySkill}' not on {DesyncDetector.TemplateNameOf(pike)}"); return; }
         _rallyStep = 3;
         // Break it: our copy to 0, the owner gets the hit's esup (as gpanic).
         bool prev = Replication.ApplyingRemote;
@@ -264,7 +266,7 @@ internal static class SpawnScenarios
         Replication.StampIds(msg, victim, isOrder: false);
         CoopNet.Send(msg);
         int apBefore = -1; try { apBefore = victim.GetActionPoints(); } catch { }
-        Plugin.Logger.LogInfo($"[DEBUG] scenario rally: broke '{DesyncDetector.TemplateNameOf(victim)}' (now {victim.GetMoraleState()}, ap {apBefore}); Pike rallies it");
+        Plugin.Logger.LogInfo($"[DEBUG] scenario rally: broke '{DesyncDetector.TemplateNameOf(victim)}' (now {victim.GetMoraleState()}, ap {apBefore}); {DesyncDetector.TemplateNameOf(pike)} rallies it");
         bool ok = false;
         try { ok = skill.Use(victim.GetLastTile(), Menace.Tactical.Skills.UsageParameter.Default); } catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario rally: Use threw {e.GetType().Name}"); }
         // v0.8.0 first run: refused (Pike out of range on the new deployment). The
@@ -272,7 +274,7 @@ internal static class SpawnScenarios
         if (!ok)
         {
             var pp = Pos(pike).Value;
-            Plugin.Logger.LogInfo($"[DEBUG] scenario rally: refused at range Pike({pp.x},{pp.y}) -> ({vp.x},{vp.y}); forcing with IgnoreUsabilityCheck");
+            Plugin.Logger.LogInfo($"[DEBUG] scenario rally: refused at range {DesyncDetector.TemplateNameOf(pike)}({pp.x},{pp.y}) -> ({vp.x},{vp.y}); forcing with IgnoreUsabilityCheck");
             try { ok = skill.Use(victim.GetLastTile(), Menace.Tactical.Skills.UsageParameter.IgnoreUsabilityCheck); } catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario rally: forced Use threw {e.GetType().Name}"); }
         }
         Plugin.Logger.LogInfo($"[DEBUG] scenario rally: '{_rallySkill}' {(ok ? "used" : "refused")}; here now ap {victim.GetActionPoints()}, morale {victim.GetMorale():F0}, {victim.GetMoraleState()}");

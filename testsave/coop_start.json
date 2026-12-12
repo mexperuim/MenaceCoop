@@ -1,0 +1,62 @@
+{
+    "name":  "coop_start",
+    "stage":  "Start",
+    "made":  "2026-12-11 19:08",
+    "gameVersion":  " v0.8.1+23859",
+    "saveVersion":  134,
+    "initialSaveVersion":  134,
+    "seed":  531188,
+    "difficulty":  "global_difficulty.normal",
+    "campaignProgress":  0,
+    "operationsFinished":  [
+
+                           ],
+    "operationNow":  "operation.pirates_counterinsurgency",
+    "planet":  "planet.dice",
+    "client":  "story_faction.dice",
+    "enemy":  "faction.pirates",
+    "missions":  [
+                     "mission.pirate_lions_den_medium_pirate_base",
+                     "mission.pirates_stop_extortion",
+                     "mission.pirates_search_weapon_caches",
+                     "mission.pirates_take_out_bombmaker",
+                     "mission.pirates_secure_perimeter"
+                 ],
+    "operationsOffered":  [
+                              "operation.alien_wildlife_alien_infestation on planet.backbone",
+                              "operation.alien_wildlife_alien_infestation on planet.mock",
+                              "operation.pirates_counterinsurgency on planet.dice"
+                          ],
+    "roster":  [
+                   "squad_leader.lim",
+                   "squad_leader.pike",
+                   "squad_leader.darby",
+                   "squad_leader.tech"
+               ],
+    "factions":  {
+                     "Dice":  "Known, trust level 0",
+                     "Firan":  "Unknown, trust level 0",
+                     "Jingwei":  "Known, trust level 2",
+                     "Lurchen":  "Unknown, trust level 0",
+                     "Tolimen":  "Unknown, trust level 0",
+                     "Unbent":  "Known, trust level 0",
+                     "ZBC":  "Known, trust level 0"
+                 },
+    "planets":  {
+                    "planet.backbone":  "Menace presence 0",
+                    "planet.dice":  "Menace presence 0",
+                    "planet.mock":  "Menace presence 0"
+                },
+    "rogueArmyUnlocked":  0,
+    "workshopUnlocked":  0,
+    "constructIntroFinished":  false,
+    "gateDestroyed":  false,
+    "gameErrorsWhileMaking":  [
+
+                              ],
+    "build":  "v0.8.1+23859",
+    "rig":  "MenaceM1",
+    "sha256":  "E7F5E21833A724A541ACE9DB8AAD52A39B0D4A32E3539384ECD9377C574B3340",
+    "proven":  true,
+    "proof":  "PASS: proved coop_start: it loads with no old-save warning and reaches a battle"
+}

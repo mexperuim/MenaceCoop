@@ -1,0 +1,72 @@
+{
+    "name":  "coop_mid",
+    "stage":  "Mid",
+    "made":  "2026-12-11 19:17",
+    "gameVersion":  " v0.8.1+23859",
+    "saveVersion":  134,
+    "initialSaveVersion":  134,
+    "seed":  728840,
+    "difficulty":  "global_difficulty.normal",
+    "campaignProgress":  20,
+    "operationsFinished":  [
+                               "operation.pirates_counterinsurgency on planet.mock",
+                               "operation.alien_wildlife_alien_infestation on planet.dice",
+                               "operation.pirates_thwart_invasion on planet.backbone",
+                               "operation.alien_outbreak_in_colony on planet.backbone",
+                               "operation.alien_outbreak_in_colony on planet.backbone",
+                               "operation.rogue_army_turn_the_tide on planet.backbone",
+                               "operation.rogue_army_turn_the_tide on planet.dice",
+                               "operation.pirates_thwart_invasion on planet.backbone"
+                           ],
+    "operationNow":  "operation.rogue_army_turn_the_tide",
+    "planet":  "planet.mock",
+    "client":  "story_faction.zayn_beecher",
+    "enemy":  "faction.rogue_army",
+    "missions":  [
+                     "mission.rogue_army_raid_command_post",
+                     "mission.rogue_army_relief_outpost",
+                     "mission.rogue_army_mine_roads",
+                     "mission.rogue_army_delay",
+                     "mission.rogue_army_search_and_rescue_dropships",
+                     "mission.rogue_army_pow_rescue",
+                     "mission.rogue_army_defend_outpost",
+                     "mission.rogue_army_stop_marauders_medium_civ_base"
+                 ],
+    "operationsOffered":  [
+                              "operation.rogue_army_turn_the_tide on planet.mock",
+                              "operation.pirates_thwart_invasion on planet.dice",
+                              "operation.alien_outbreak_in_colony on planet.backbone"
+                          ],
+    "roster":  [
+                   "squad_leader.lim",
+                   "squad_leader.yaz",
+                   "squad_leader.darby",
+                   "squad_leader.greifinger"
+               ],
+    "factions":  {
+                     "Dice":  "Known, trust level 2",
+                     "Firan":  "Unknown, trust level 0",
+                     "Jingwei":  "Known, trust level 2",
+                     "Lurchen":  "Unknown, trust level 0",
+                     "Tolimen":  "Unknown, trust level 0",
+                     "Unbent":  "Known, trust level 4",
+                     "ZBC":  "Known, trust level 0"
+                 },
+    "planets":  {
+                    "planet.backbone":  "Menace presence 0",
+                    "planet.dice":  "Menace presence 0",
+                    "planet.mock":  "Menace presence 0"
+                },
+    "rogueArmyUnlocked":  1,
+    "workshopUnlocked":  0,
+    "constructIntroFinished":  false,
+    "gateDestroyed":  false,
+    "gameErrorsWhileMaking":  [
+                                  "Error: [AudioManager] Failed to grab music instance for MusicID \u0027(-1906925000): 1763521791\u0027"
+                              ],
+    "build":  "v0.8.1+23859",
+    "rig":  "MenaceM1",
+    "sha256":  "276E113861D1CC7EB66CA46F989814878AC7412D223FECC0FD2B5FA5A0003AF0",
+    "proven":  true,
+    "proof":  "PASS: proved coop_mid: it loads with no old-save warning and reaches a battle"
+}

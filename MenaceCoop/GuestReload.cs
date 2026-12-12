@@ -212,6 +212,27 @@ internal static class GuestReload
         Plugin.Logger.LogInfo($"[COVER] Half-cover removed at ({x},{y}) -- journaled");
     }
 
+    // The same for a whole ground feature (trees, rocks) a vehicle flattened: after a
+    // rejoin the client had 5 tiles with cover the host no longer had (2026-12-11).
+    internal static void NoteFeatureRemoved(Menace.Tactical.Mapgen.EnvironmentFeatureInstance f)
+    {
+        if (CoopNet.Mode != CoopMode.Host || f?.Tile == null) return;
+        if (_replaying || LocalCatchingUp) return;
+        var tm = TacticalManager.Get();
+        if (tm == null || tm.GetRound() < 1) return;
+        var (x, y) = ReplicationPatches.TilePos(f.Tile);
+        AddToJournal(new CoopMsg { T = "featrm", TX = x, TY = y });
+        Plugin.Logger.LogInfo($"[COVER] Ground feature removed at ({x},{y}) -- journaled");
+    }
+
+    private static bool ReplayFeatureRemoval(CoopMsg m)
+    {
+        var f = TacticalManager.Get()?.GetMap()?.GetTile(m.TX, m.TY)?.GetEnvironmentFeature();
+        if (f == null) return false;
+        try { f.RemoveFromTile(); return true; }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[COVER] feature remove threw: {e.Message}"); return false; }
+    }
+
     // ---- HOST: whole-unit deaths (#66) ----------------------------------------
     // The snapshot only settles ELEMENTS of units both boards list; a unit the
     // host destroyed outright stayed alive on a rejoined client (hand test
@@ -759,17 +780,18 @@ internal static class GuestReload
             case Phase.Replay:
             {
                 if (!settled) return;
-                int n = 0, covers = 0;
+                int n = 0, covers = 0, features = 0;
                 foreach (var b in _buffer)
                 {
                     // setfac waits for the first snapshot pass: an abandoned
                     // transport must be moved to the host's tile while still active.
                     if (b.T == "reinfs" || AfterFirstPass(b)) continue;
                     if (b.T == "hcrm") { if (ReplayHalfCoverRemoval(b)) covers++; continue; }
+                    if (b.T == "featrm") { if (ReplayFeatureRemoval(b)) features++; continue; }
                     try { Replay(b); n++; }
                     catch (Exception e) { Plugin.Logger.LogWarning($"[RELOAD] Journal '{b.T}' threw: {e.Message}"); }
                 }
-                Plugin.Logger.LogInfo($"[RELOAD] Replayed {n} journal entr{(n == 1 ? "y" : "ies")}, removed {covers} crushed half-cover(s)");
+                Plugin.Logger.LogInfo($"[RELOAD] Replayed {n} journal entr{(n == 1 ? "y" : "ies")}, removed {covers} crushed half-cover(s) and {features} ground feature(s)");
                 _nextStepAt = now + 2f;
                 QueueRestore();
                 Step(Phase.Snapshot, "journal replayed; hard snapshot queued");
@@ -881,6 +903,14 @@ internal static class CoverJournalPatches
     {
         try { GuestReload.NoteHalfCoverRemoved(__instance, _hc, _mirror); }
         catch (Exception e) { Plugin.Logger.LogWarning($"[COVER] journal failed: {e.Message}"); }
+    }
+
+    [HarmonyLib.HarmonyPatch(typeof(Menace.Tactical.Mapgen.EnvironmentFeatureInstance), nameof(Menace.Tactical.Mapgen.EnvironmentFeatureInstance.RemoveFromTile))]
+    [HarmonyLib.HarmonyPrefix]
+    private static void JournalFeatureRemoval(Menace.Tactical.Mapgen.EnvironmentFeatureInstance __instance)
+    {
+        try { GuestReload.NoteFeatureRemoved(__instance); }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[COVER] feature journal failed: {e.Message}"); }
     }
 
     // #66: whole-unit deaths for the reload journal. Own hook, NOT FleeSync's: that

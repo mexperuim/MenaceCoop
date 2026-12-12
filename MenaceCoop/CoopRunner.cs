@@ -2239,6 +2239,8 @@ public class CoopRunner : MonoBehaviour
     // clicked or until a connection is accepted.
     private static bool _alertBlock;
 
+    internal static bool BlockWarningUp => _alertBlock;
+
     internal static void ShowBlockWarning(string text, bool fresh)
     {
         if (fresh) _alertDismissed = false;

@@ -28,6 +28,7 @@ param(
     [switch]$NoConnect,
     [switch]$HostOnly,
     [switch]$Sound,         # rigs are muted unless the test is about sound
+    [switch]$Shots,         # pictures of every screen and round, in each rig's UserData\coop_shots\<run>
     [switch]$Force,
     [switch]$Loop,          # chain into the next mission instead of stopping after one
     [switch]$NoCombatCorrect, # snapshot logs suppression/morale/stance/facing drift but does not write it
@@ -93,6 +94,7 @@ $screenArgs = if ($Fullscreen) { @() }
 $run = New-RunId
 $screenArgs += @("-coop_run", $run)
 if ($Sound) { $screenArgs += "-coop_sound" }
+if ($Shots) { $screenArgs += "-coop_shots" }
 
 # BOTH halves need the dev-rig marker, not just the host. SelfTest.OnDevRig
 # gates SelfTestAutoPlay on a _CoopModDev folder beside the game; without it on
