@@ -19,6 +19,7 @@ and get a 2-player test running before touching code.
 | 10 | [N-player design](10-N-PLAYER-DESIGN.md) | The original design note for going from 2 to 4 players (seats, authority inversion, star topology), written before v5.0. Implemented; kept for its reasoning. Mentions `DESIGN-REVIEW.md` and `V5-PLAN.md`, which are internal notes not in the repo. | When working on seats, ownership or the network topology. |
 | 11 | [Update resilience](11-UPDATE-RESILIENCE.md) | How the mod should behave when the game updates under it. | After a MENACE update. |
 | 12 | [Contributing](12-CONTRIBUTING.md) | How outside developers contribute: fork, feature branch, pull request; the maintainer reviews and approves every change; the rules on `main`. | Before opening a pull request. |
+| 13 | [Battle settings](13-BATTLE-SETTINGS.md) | How any mod publishes settings that must match in co-op, with a helper to copy. Co-op's side is not built yet. | When a mod has a setting that changes battles. |
 
 ## Scripts that go with these docs
 
