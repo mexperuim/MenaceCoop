@@ -370,6 +370,9 @@ internal static class UiAutopilot
         if (CoopNet.Mode == CoopMode.Guest) return;   // host drives; guest mirrors
         // v5 rigs: wait for EVERY expected player before driving anything, or the
         // mission starts with the late ones outside it.
+#if COOP_DEVTOOLS
+        if (MapLab.Lab || (MapLab.PrepFirst && CoopNet.Mode == CoopMode.Off)) return;   // MapLab drives until it hosts
+#endif
         int want = System.Math.Max(2, Plugin.SelfTestPlayers?.Value ?? 2) - 1;
         if (CoopNet.Mode == CoopMode.Host && CoopNet.ClientCount < want)
         {

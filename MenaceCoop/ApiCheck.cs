@@ -175,12 +175,8 @@ internal static class ApiCheck
                     var m = attr.methodName;
 
                     // CONSTRUCTOR PATCHES CARRY NO methodName, and skipping them
-                    // would hide the single most fragile hook we have. The mapgen
-                    // RNG pin patches MapgenInput's constructor and a previous
-                    // session recorded that it "has never once logged" -- kept
-                    // anyway, and matching maps were then read as evidence it
-                    // worked. Naming it here is how that question gets answered at
-                    // load instead of by inference from a silent log.
+                    // would hide them. (The map generator pin was one, until it was removed:
+                    // BUGS.md #103.)
                     if (m == null && (attr.methodType ?? MethodType.Normal) == MethodType.Constructor)
                         m = ".ctor";
 

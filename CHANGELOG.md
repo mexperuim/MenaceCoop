@@ -21,6 +21,12 @@ Newest first. Dates are development dates.
 
 ### Fixed
 
+- Players no longer get different maps when the host opens mission planning before
+  hosting. Rocks and cover stood in other places on each screen, and enemies could be
+  inside a rock. Present since v5.3.0. Every player must update: this version and an
+  older one build different maps.
+- If the maps still differ, or the players have different versions of this mod, a red
+  message now says so on screen. Before, it was mostly only in the log.
 - The log no longer says the mod was built against MENACE v0.7.17.
 
 ## v5.4.0 - 2026-12-09 - MENACE v0.8.0

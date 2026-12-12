@@ -160,6 +160,13 @@ saves are backed up and restored around the battery (section 5).
 Arguments: `-coop_host`, `-coop_guest [addr]`, `-coop_port N`, `-coop_name X`,
 `-coop_password X`, `-coop_test a,b` (scenario; turns on autoplay + synced debug),
 `-coop_rounds N`, `-coop_players N`, `-coop_lag ms[,jitter]`, `-coop_loop`.
+Is the terrain synced? `tools\Check-Terrain.ps1 -Biome forest` (M1 and M2, about a minute,
+nearly all of it starting the games). A host that opened planning before hosting and a
+connected partner compare every rock, object and ground height as soon as the battle is up.
+One biome after a change; `rockydesert` and `icehell` too once that holds, and after a game
+update. `-MoveBoulder` proves the check can fail. `tools\Run-MapLab.ps1` is for finding
+causes (does one seed make one map?), not for this question.
+
 A new test = one entry in `$Catalog` in `Run-Tests.ps1` (scenario + the lines that
 prove it on host and guest).
 

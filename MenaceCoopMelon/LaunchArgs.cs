@@ -92,6 +92,26 @@ internal static class LaunchArgs
                     RigShots.On = true; Note("[DEVTOOLS] pictures");
 #endif
                     break;
+                case "-coop_maplab":
+#if COOP_DEVTOOLS
+                    MapLab.Lab = true; Note("[DEVTOOLS] map lab");
+#endif
+                    break;
+                case "-coop_mapcheck":      // next: "move" = move one boulder on this side first
+#if COOP_DEVTOOLS
+                    MapCheck.On = true; MapCheck.MoveOne = next == "move"; Note("[DEVTOOLS] map check");
+#endif
+                    break;
+                case "-coop_biome":
+#if COOP_DEVTOOLS
+                    MapLab.Biome = next;
+#endif
+                    break;
+                case "-coop_prepfirst":
+#if COOP_DEVTOOLS
+                    Plugin.ModeSetting.Value = "Off"; MapLab.PrepFirst = true; Note("[DEVTOOLS] prep before hosting");
+#endif
+                    break;
                 case "-coop_run":
 #if COOP_DEVTOOLS
                     if (next != null) SaveGuard.RunId = next;

@@ -291,7 +291,6 @@ public class Plugin : MelonMod
 #if COOP_DEVTOOLS
             typeof(TestSaveDeletePatches),
 #endif
-            typeof(MapgenPatches),
             typeof(ReinforcementPatches),
             typeof(ContainerPatches),
             typeof(PerkPatches),
@@ -370,7 +369,7 @@ public class Plugin : MelonMod
     // Created at LATE init: Unity's first 'Start' has run by then, which is what
     // BepInEx's AddComponent<T>() waited for.
 #if COOP_DEVTOOLS
-    public override void OnUpdate() { SaveGuard.Check(); RigQuiet.Tick(); RigShots.Tick(); }
+    public override void OnUpdate() { SaveGuard.Check(); RigQuiet.Tick(); RigShots.Tick(); MapLab.Tick(); MapCheck.Tick(); }
 #endif
 
     public override void OnLateInitializeMelon()

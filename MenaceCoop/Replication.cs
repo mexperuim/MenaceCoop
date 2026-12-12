@@ -3215,7 +3215,8 @@ internal static class Replication
                 {
                     Plugin.Logger.LogWarning($"[NET] Mod version mismatch: partner {m.Ver}, you {Plugin.PluginVersion}");
                     CoopNet.Status = $"MOD VERSION MISMATCH! partner {m.Ver}, you {Plugin.PluginVersion} -- update the mod";
-                    CoopRunner.ShowVersionWarning($"DIFFERENT MOD VERSIONS (partner {m.Ver}, you {Plugin.PluginVersion}) -- use the same MenaceCoop build", sticky: true);
+                    // Always shown: v5.3.0-v5.4.0 build other maps than later versions (#103).
+                    CoopRunner.ShowCriticalWarning($"DIFFERENT MOD VERSIONS (partner {m.Ver}, you {Plugin.PluginVersion}) -- you can get different maps. Use the same version of the co-op mod on every computer.");
                 }
 
                 // ---- CONTENT MODS -------------------------------------------
@@ -3295,6 +3296,11 @@ internal static class Replication
             case "terrain":
                 TerrainCheck.OnRemote(m.Data);
                 break;
+#if COOP_DEVTOOLS
+            case "mapcheck":
+                MapCheck.OnRemote(m.Data);
+                break;
+#endif
 
             case "hash":
                 DesyncDetector.HandleRemote(m);
@@ -5468,9 +5474,8 @@ internal static class ReplicationPatches
         // The mission seed is identical on both by this point: the host reports
         // its own, the guest applied it with Mission.SetSeed before opening prep.
         SessionSync.PinStrategyRandom(mission.GetSeed());
-        // The board the enemies generate ONTO is pinned separately, in
-        // MapgenPatches -- generation runs on its own schedule (previews included),
-        // not at this instant.
+        // The map itself needs no pin: the game seeds it from the mission seed
+        // (SessionSync.SetHostSeed).
 
         if (CoopNet.Mode != CoopMode.Host) return;
         SessionSync.OnHostMissionLaunch(mission.GetIdx(), mission.GetSeed());

@@ -83,7 +83,7 @@ internal static class SessionSync
 
     // True once the prep scene is loaded and at least two frames have run since
     // (Unity starts a loaded scene's components before their first Update).
-    private static bool PrepSceneReady()
+    internal static bool PrepSceneReady()
     {
         // GetSceneByName is unusable through Il2CppInterop (r115: MissingMethodException
         // on ReadOnlySpan) -- walk the loaded scenes instead.
@@ -822,8 +822,7 @@ internal static class SessionSync
     // CORRECTED IN v3.13.0: the "map generates identically from the mission seed"
     // half of that reading was wrong. It only looked true because the map stream
     // happened to agree in the runs available at the time. It does not agree in
-    // general -- see PinMapgenRandom below, which pins the stream that actually
-    // builds the board. This pin remains correct and necessary for composition;
+    // general -- see SetHostSeed below. This pin remains correct and necessary for composition;
     // it was simply never sufficient on its own.
     //
     // The streams drift because the two machines do different amounts of
@@ -858,153 +857,29 @@ internal static class SessionSync
         }
     }
 
-    // PIN THE MAP GENERATORS SO BOTH MACHINES BUILD THE SAME BOARD.
+    // THE MAP STREAM IS NOT PINNED, ON PURPOSE (BUGS.md #103, player report 2026-12-12).
     //
-    // v3.13.0 field logs settled what PinStrategyRandom's comment had guessed
-    // wrong. Pinning the strategy stream DID fix composition -- all three
-    // battles in the report generated the same army, down to matching group
-    // sizes (18 positions vs 18, 18 vs 18, 9 vs 9). What it did not fix, and
-    // what nothing was pinning, is the MAP:
+    // The game seeds the map stream itself: MapgenInput's constructor does
+    // `Rng = new PseudoRandom(mission.m_Seed)`, so one mission seed already makes one
+    // map on every machine. From v5.3.0 to v5.4.0 we re-seeded that stream again from
+    // ChunkGenerator.ModifyBlueprint, which is in the MIDDLE of the run: the layout had
+    // already drawn from it. That rewound the stream and made another map than the
+    // game makes by itself. It only ran while hosting or connected, and the planning
+    // screen's map IS the battle map and is kept. So a host who opened planning before
+    // hosting had the game's map, the guest had ours: 576 of 1764 tiles differed.
+    // Never touch this stream from inside a run. tools\Run-MapLab.ps1 and
+    // tools\Check-Terrain.ps1 test it.
     //
-    //     [TERRAIN] MAPS DIFFER -- 440 of 1764 tiles differ (24.9%)
-    //               surface=119 cover=369 lineOfSight=0 structures=122
-    //
-    // Logged at round 1, before a shot was fired, so it is generation and not
-    // battle damage. With different terrain the two boards then placed that
-    // identical army on different tiles, which is what the roster check saw and
-    // misreported as a different army.
-    //
-    // WHERE to intervene took some finding, because the obvious place does not
-    // exist in this build. The decompile advertises Mission.MapgenTemplates, a
-    // List<BaseMapGenerator> that could simply be walked and re-seeded -- but
-    // that member is gone from the live v0.7.14 interop (the decompile under
-    // _CoopModDev\decompiled_new predates the 2026-08-20 game update, so the API
-    // index built from it is stale here; interop is the authority). Generators
-    // are now built on demand by MapGenConfig.CreateGenerator(), so at launch
-    // time there is no list to pin.
-    //
-    // What the current build does have is better. Every generation run is driven
-    // by one MapgenInput, constructed per run as (Mission, IMapGenerator) and
-    // carrying a single Rng that the whole pipeline draws from. Pinning THAT is
-    // one interception instead of many, and it is naturally immune to the drift
-    // that sank a call-counter approach: the guest opens mission prep twice and
-    // so runs map PREVIEW generation more often than the host, which would
-    // desynchronise any ordinal we tried to keep. Re-pinning at every
-    // construction makes the number of previous runs irrelevant -- exactly the
-    // property that makes PinStrategyRandom work.
-    // ONCE PER GENERATION RUN, not once per call. Re-seeding partway through
-    // would reset the stream mid-map and make things worse, so the input's own
-    // identity is the guard.
-    private static IntPtr _pinnedInput = IntPtr.Zero;
-    private static IntPtr _pinnedRng = IntPtr.Zero;
-
-    // The mission seed of the generation run in flight, for the per-generator pin
-    // below (BaseMapGenerator.Init receives a seed but not the mission).
-    private static int _currentMapgenSeed = int.MinValue;
-
-    internal static void PinMapgenInput(Menace.Tactical.Mapgen.MapgenInput input)
+    // What is left to us: a map the guest already made for this mission under ANOTHER
+    // seed is kept by the game too (SetSeed does not clear it), so drop it.
+    private static void SetHostSeed(Mission mission, int seed)
     {
-        if (!Plugin.PinMissionRng.Value) return;
-        if (!CoopNet.Connected && CoopNet.Mode != CoopMode.Host) return;   // host alone too -- see PinStrategyRandom
-        try
+        if (mission.GetSeed() != seed && mission.GetPreview() != null)
         {
-            if (input == null) return;
-            // IDENTITY BY *TWO* POINTERS, NOT ONE.
-            //
-            // IL2CPP recycles addresses, so a fresh MapgenInput can land on a
-            // just-freed one and this guard would skip pinning that whole
-            // generation run -- silently, and differently on each machine,
-            // because the guest opens mission prep twice and therefore allocates
-            // in a different order. Requiring the input AND its Rng to both match
-            // makes a false "already pinned" far less likely. (The residual map
-            // divergence reported against v3.14.0 is what sent us here.)
-            var rng0 = input.Rng;
-            if (input.Pointer == _pinnedInput && rng0 != null && rng0.Pointer == _pinnedRng) return;
-            var rng = rng0;
-            var mission = input.Mission;
-            if (rng == null || mission == null) return;
-            _pinnedInput = input.Pointer;
-            _pinnedRng = rng.Pointer;
-            int seed = mission.GetSeed();
-            _currentMapgenSeed = seed;
-            rng.Init(seed);
-            // Deliberately quiet: this fires on preview passes too, several times
-            // per mission, and a line per run would bury the battle log.
-            if (seed != _lastMapgenSeedLogged)
-            {
-                _lastMapgenSeedLogged = seed;
-                Plugin.Logger.LogInfo($"[SYNC] Mapgen RNG pinned to mission seed {seed}");
-            }
+            Plugin.Logger.LogInfo($"[SYNC] Dropped a map made with seed {mission.GetSeed()}; the host's mission has seed {seed}");
+            mission.SetPreview(null);
         }
-        catch (Exception e)
-        {
-            Plugin.Logger.LogWarning($"[SYNC] Mapgen RNG pin failed: {e.Message}");
-        }
-    }
-
-    private static int _lastMapgenSeedLogged = int.MinValue;
-
-    // ---- THE SECOND MAPGEN STREAM ------------------------------------------
-    //
-    // MapgenInput.Rng is not the only source of randomness in generation. Every
-    // BaseMapGenerator carries its OWN `PseudoRandom m_Random`, seeded through the
-    // engine's own `Init(int _seed)`. Pinning MapgenInput.Rng leaves that stream
-    // completely untouched -- which is exactly the trap CLAUDE.md records: the
-    // game draws from several independent PseudoRandom streams and syncing one
-    // does not sync the rest.
-    //
-    // This is the leading suspect for the map divergence still reported against
-    // v3.14.0 ("where the host has an impassable forest belt, the guest has a
-    // road"): the pin that IS live fires from ChunkGenerator.ModifyBlueprint, so
-    // chunk detail lands on a pinned stream and matches, while whatever the
-    // generators' own streams decide earlier does not.
-    //
-    // Corrected at Init, on purpose: that is the engine's own seeding call, so we
-    // are rewriting the seed at the point the engine seeds rather than resetting a
-    // live stream from outside. ("Only ever write a value the engine would write
-    // itself, at a point the engine would write it" -- the DD co-op project's rule,
-    // learned there from several crashes.)
-    //
-    // THE ORIGINAL SEED IS LOGGED BEFORE IT IS REPLACED, so a host/guest log pair
-    // still answers "did the engine's own per-generator seeds actually disagree?"
-    // after the fix is in. Applying a fix must not destroy the evidence that it
-    // was needed -- reading matching maps as proof a dead hook worked is the
-    // mistake that let this survive a release.
-    internal static bool PinGeneratorSeed(object generator, ref int seed)
-    {
-        if (!Plugin.PinMissionRng.Value || (!CoopNet.Connected && CoopNet.Mode != CoopMode.Host)) return false;
-        if (_currentMapgenSeed == int.MinValue) return false;
-        try
-        {
-            // Per generator TYPE, so two generators do not share one stream while
-            // still agreeing across machines. Order-independent by construction:
-            // it depends on the mission seed and the type name, never on how many
-            // previews this machine happens to have run.
-            string tn = generator?.GetType()?.Name ?? "?";
-            int derived = _currentMapgenSeed ^ StableHash(tn);
-            if (derived == seed) return false;         // engine already agreed
-            Plugin.Logger.LogInfo($"[SYNC] Mapgen generator '{tn}' seed {seed} -> {derived} (mission {_currentMapgenSeed})");
-            seed = derived;
-            return true;
-        }
-        catch (Exception e)
-        {
-            Plugin.Logger.LogWarning($"[SYNC] Generator seed pin failed: {e.Message}");
-            return false;
-        }
-    }
-
-    // FNV-1a, written out deliberately. string.GetHashCode() is randomised PER
-    // PROCESS in .NET Core, so using it here would hand the two machines different
-    // seeds and manufacture the very divergence this code exists to remove.
-    private static int StableHash(string s)
-    {
-        unchecked
-        {
-            uint h = 2166136261u;
-            for (int i = 0; i < s.Length; i++) { h ^= s[i]; h *= 16777619u; }
-            return (int)(h & 0x7FFFFFFF);
-        }
+        mission.SetSeed(seed);
     }
 
     // THE MISSION'S SUPPLY BUDGET, FROM THE SOURCE THAT ACTUALLY HAS IT.
@@ -1249,7 +1124,7 @@ internal static class SessionSync
         int seed = _queuedPrepSeed;
         int idx = _queuedPrepIdx;
         _queuedPrepIdx = -1;
-        target.SetSeed(seed);
+        SetHostSeed(target, seed);
         _expectViewer = true;
         if (MissionPrepUIScreen.TryOpen(target))
         {
@@ -1632,7 +1507,7 @@ internal static class SessionSync
             // Mission.Start() alone NREs: the prep screen must generate the
             // map preview first. Drive the game's own flow: open prep, wait
             // for OnPreviewReady (patched), then invoke LaunchMission.
-            target.SetSeed(seed);
+            SetHostSeed(target, seed);
             AutoLaunchPending = true;
             _autoLaunchDeadline = Time.realtimeSinceStartup + 60f;
             Plugin.Logger.LogInfo($"[SESSION] Opening mission prep for auto-launch (idx={idx} seed={seed})");
@@ -2083,62 +1958,6 @@ internal static class SessionSync
 
     private static bool ChangedSinceLaunch(FileInfo f) =>
         !_savesAtLaunch.TryGetValue(f.Name, out var t) || f.LastWriteTimeUtc > t;
-}
-
-// MAP GENERATION DETERMINISM.
-//
-// Separate patch class so a signature change in MapgenInput disables only this
-// hook (SafePatch catches per class) instead of taking the whole replication
-// layer down with it. REMEMBER TO REGISTER IT IN Plugin.Load -- a patch class
-// that is never handed to SafePatch is silently inert, and this file has been
-// bitten by exactly that before.
-[HarmonyPatch]
-internal static class MapgenPatches
-{
-    // Postfix, not prefix: the constructor is what CREATES the Rng, so there is
-    // nothing to re-seed until it has run.
-    //
-    // KEPT, BUT NOT TRUSTED ALONE. Across every run so far this hook has never
-    // once logged -- the class binds, the strategy pin beside it logs fine, and
-    // this produces nothing. IL2CPP constructor patching is the least reliable
-    // thing Harmony does here, and a pin that silently never runs is worse than
-    // no pin, because we were reading matching maps as evidence it worked.
-    [HarmonyPatch(typeof(Menace.Tactical.Mapgen.MapgenInput), MethodType.Constructor,
-                  typeof(Mission), typeof(Menace.Tactical.Mapgen.IMapGenerator))]
-    [HarmonyPostfix]
-    private static void MapgenInputCreated(Menace.Tactical.Mapgen.MapgenInput __instance)
-    {
-        SessionSync.PinMapgenInput(__instance);
-    }
-
-    // THE ONE THAT SHOULD ACTUALLY FIRE. An ordinary instance method that takes
-    // the MapgenInput, called early in generation -- no constructor involved.
-    // PinMapgenInput only acts on the first sighting of each input, so calling it
-    // from a method invoked many times per run is safe.
-    [HarmonyPatch(typeof(Menace.Tactical.Mapgen.ChunkGenerator),
-                  nameof(Menace.Tactical.Mapgen.ChunkGenerator.ModifyBlueprint))]
-    [HarmonyPrefix]
-    private static void BeforeModifyBlueprint(Menace.Tactical.Mapgen.MapgenInput _input)
-    {
-        SessionSync.PinMapgenInput(_input);
-    }
-
-    // EVERY GENERATOR'S OWN STREAM. Init is non-virtual and public on
-    // BaseMapGenerator, so this single hook covers ChunkGenerator,
-    // EnvironmentFeatureGenerator, EnvironmentPropGenerator and the rest -- no
-    // per-subclass list to keep in step with the game. A prefix taking `ref int`
-    // rewrites the seed the engine is about to use.
-    //
-    // Unlike the constructor hook above, this is an ordinary instance method:
-    // patching it is the reliable kind, not the kind that binds and never fires.
-    // The API check will now say at load whether both are actually patched.
-    [HarmonyPatch(typeof(Menace.Tactical.Mapgen.BaseMapGenerator),
-                  nameof(Menace.Tactical.Mapgen.BaseMapGenerator.Init))]
-    [HarmonyPrefix]
-    private static void BeforeGeneratorInit(Menace.Tactical.Mapgen.BaseMapGenerator __instance, ref int _seed)
-    {
-        SessionSync.PinGeneratorSeed(__instance, ref _seed);
-    }
 }
 
 // WHEN A SAVE HAS REALLY FINISHED LOADING (#65). SaveSystem creates the new

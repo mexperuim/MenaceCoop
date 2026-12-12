@@ -268,16 +268,16 @@ internal static class TerrainCheck
         Plugin.Logger.LogError("[TERRAIN] so the two of you will disagree about shots that should have connected.");
         foreach (var s in samples) Plugin.Logger.LogError("[TERRAIN]   " + s);
         if (total > samples.Count) Plugin.Logger.LogError("[TERRAIN]   ... first " + samples.Count + " shown");
-        Announce();
+        Announce(total * 50 < all);   // a few tiles (a rejoin, #102) is not another map
     }
 
-    private static void Announce()
+    private static void Announce(bool small = false)
     {
         Plugin.Logger.LogError("[TERRAIN] Abandon this mission and relaunch it.");
         Plugin.Logger.LogError("[TERRAIN] ===============================================");
         CoopNet.Status = "MAPS DIFFER between the two machines";
-        CoopRunner.ShowVersionWarning(
-            "THE TWO PLAYERS ARE ON DIFFERENT MAPS -- cover and line of sight will disagree.");
+        if (small) CoopRunner.ShowVersionWarning("A FEW TILES OF THE MAP DIFFER between the two players -- cover there can disagree.");
+        else CoopRunner.ShowCriticalWarning("YOU AND THE HOST ARE ON DIFFERENT MAPS -- rocks and cover are not in the same places. Leave this mission and start it again together.");
     }
 
     private static bool TryDecode(string text, out int w, out int h, out byte[] bytes)

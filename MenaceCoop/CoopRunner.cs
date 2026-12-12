@@ -2255,6 +2255,10 @@ public class CoopRunner : MonoBehaviour
         HideVersionWarning();
     }
 
+    // Shown whatever ShowAlertBanner says, until clicked: things that make the whole
+    // battle wrong and that a player cannot see for themselves (different maps).
+    internal static void ShowCriticalWarning(string text) { _alertBlock = false; ShowAlert(text, true); }
+
     internal static void ShowVersionWarning(string text, bool sticky)
     {
         if (Plugin.ShowAlertBanner != null && !Plugin.ShowAlertBanner.Value) return;
