@@ -32,6 +32,17 @@ function Get-RigPath([int]$n) { Join-Path $RigRoot "MenaceM$n" }
 # ---- rigs keep out of the shared Saves folder (SaveGuard.cs) ----
 function New-RunId { [guid]::NewGuid().ToString("N").Substring(0, 8) }
 
+# Starts a rig's game. Its windows stay behind everything and the keyboard goes back
+# to whoever is at the PC (user rule). Every rig start goes through here.
+function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
+    $splat = @{}
+    if ($GameArgs.Count -gt 0) { $splat.ArgumentList = $GameArgs }   # Start-Process refuses an empty list
+    $p = Start-Process (Join-Path $rig "Menace.exe") -WorkingDirectory $rig -PassThru @splat
+    $tool = Join-Path $GameDir "_Tools\Keep-RigBack.ps1"
+    if (-not (Test-Path -LiteralPath $tool)) { Write-Host "No $tool -- $(Split-Path $rig -Leaf) may come to the front." -ForegroundColor Yellow; return }
+    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tool`"", '-RigPid', $p.Id
+}
+
 # True once this start of the rig has proven its saves go to its own folder. Callers
 # must close the rigs on $false: a release or older build never proves it.
 function Wait-SaveGuard([string]$rig, [string]$run, [int]$Minutes = 4) {

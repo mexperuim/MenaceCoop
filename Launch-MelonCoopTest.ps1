@@ -93,9 +93,6 @@ $screenArgs = if ($Fullscreen) { @() }
 $run = New-RunId
 $screenArgs += @("-coop_run", $run)
 if ($Sound) { $screenArgs += "-coop_sound" }
-# Start-Process refuses an EMPTY -ArgumentList, so -Fullscreen (no args) passes none at all.
-$screenSplat = @{}
-if ($screenArgs.Count -gt 0) { $screenSplat.ArgumentList = $screenArgs }
 
 # BOTH halves need the dev-rig marker, not just the host. SelfTest.OnDevRig
 # gates SelfTestAutoPlay on a _CoopModDev folder beside the game; without it on
@@ -155,8 +152,6 @@ foreach ($i in $all) { Copy-Item $baseline (Join-Path $i "UserData\coop_test.sav
 Write-Host "Pinned test save '$Save' placed in each rig's UserData." -ForegroundColor DarkGray
 $hostArgs = $screenArgs
 if (-not $AutoPlay -and (-not $NoConnect -or $PSBoundParameters.ContainsKey('Save'))) { $hostArgs = $screenArgs + @("-coop_loadtest") }
-$hostSplat = @{}
-if ($hostArgs.Count -gt 0) { $hostSplat.ArgumentList = $hostArgs }
 
 # --- port -------------------------------------------------------------------
 # Hyper-V / WSL reserve TCP blocks that move on every reboot; 2026-10-04 one
@@ -260,7 +255,7 @@ if ($Players -ge 4) { Set-CoopPrefs $g3 "Guest" "M4-guest" }
 Write-Host "Settings written (host=MenaceM1, guest=MenaceM2$(if ($Players -ge 3) { ', guest2=MenaceM3' })$(if ($Players -ge 4) { ', guest3=MenaceM4' }), AutoPlay=$AutoPlay)." -ForegroundColor DarkGray
 
 Write-Host "Starting HOST (MenaceM1)..." -ForegroundColor Cyan
-Start-Process (Join-Path $h "Menace.exe") -WorkingDirectory $h @hostSplat
+Start-RigGame $h $hostArgs
 if (-not (Wait-ModReady $h "HOST")) { exit 1 }
 
 if ($HostOnly) {
@@ -269,17 +264,17 @@ if ($HostOnly) {
 }
 
 Write-Host "Starting GUEST (MenaceM2)..." -ForegroundColor Cyan
-Start-Process (Join-Path $g "Menace.exe") -WorkingDirectory $g @screenSplat
+Start-RigGame $g $screenArgs
 Wait-ModReady $g "GUEST" | Out-Null
 
 if ($Players -ge 3) {
     Write-Host "Starting GUEST 2 (MenaceM3)..." -ForegroundColor Cyan
-    Start-Process (Join-Path $g2 "Menace.exe") -WorkingDirectory $g2 @screenSplat
+    Start-RigGame $g2 $screenArgs
     Wait-ModReady $g2 "GUEST2" | Out-Null
 }
 if ($Players -ge 4) {
     Write-Host "Starting GUEST 3 (MenaceM4)..." -ForegroundColor Cyan
-    Start-Process (Join-Path $g3 "Menace.exe") -WorkingDirectory $g3 @screenSplat
+    Start-RigGame $g3 $screenArgs
     Wait-ModReady $g3 "GUEST3" | Out-Null
 }
 

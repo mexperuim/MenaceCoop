@@ -120,7 +120,7 @@ function Get-SavesState {
 }
 function Start-Rig($rig, [string[]]$a) {
     $screen = @("-screen-fullscreen", "0", "-screen-width", "960", "-screen-height", "540")
-    Start-Process (Join-Path $rig "Menace.exe") -WorkingDirectory $rig -ArgumentList ($screen + $a) | Out-Null
+    Start-RigGame $rig ($screen + $a)
 }
 function Wait-Ready($rig) {
     $log = Join-Path $rig "MelonLoader\Latest.log"
