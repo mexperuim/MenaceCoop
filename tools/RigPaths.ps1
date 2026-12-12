@@ -32,6 +32,16 @@ function Get-RigPath([int]$n) { Join-Path $RigRoot "MenaceM$n" }
 # ---- rigs keep out of the shared Saves folder (SaveGuard.cs) ----
 function New-RunId { [guid]::NewGuid().ToString("N").Substring(0, 8) }
 
+# A new run must not read the last run's log. A closing game can keep it locked a while.
+function Clear-RigLog([string]$rig) {
+    $log = Join-Path $rig "MelonLoader\Latest.log"
+    $until = (Get-Date).AddSeconds(30)
+    while (Test-Path -LiteralPath $log) {
+        try { Remove-Item -LiteralPath $log -Force -ErrorAction Stop }
+        catch { if ((Get-Date) -gt $until) { throw "$log is still locked after 30 s; not starting on an old log." }; Start-Sleep -Seconds 1 }
+    }
+}
+
 # Starts a rig's game. Its windows stay behind everything and the keyboard goes back
 # to whoever is at the PC (user rule). Every rig start goes through here.
 function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {

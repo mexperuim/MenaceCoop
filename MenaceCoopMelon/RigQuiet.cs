@@ -24,13 +24,18 @@ internal static class RigQuiet
             var video = UIManager.Get()?.m_CurrentVideoOverlay;
             if (video == null) { _last = IntPtr.Zero; return; }
             // Once per video: ending the same one twice could run what follows it twice.
-            // Again only if it is still up half a second later.
+            // Again only if it is still up a second later.
             float now = UnityEngine.Time.realtimeSinceStartup;
             if (video.Pointer == _last && now < _retryAt) return;
             _last = video.Pointer;
-            _retryAt = now + 0.5f;
+            _retryAt = now + 1f;
             Plugin.Logger.LogInfo("[RIG] [DEVTOOLS] ending a cutscene");
-            video.Finish();
+            // The game's own skip. Finish() alone leaves the cheat, dialog and notification
+            // layers hidden and the camera's far plane at 1 (Menace Debug, in game, 2026-12-11).
+            var player = video.m_VideoPlayer;
+            if (player == null) { video.Finish(); return; }
+            player.Stop();
+            video.OnVideoOver(player);
         }
         catch (Exception e)
         {

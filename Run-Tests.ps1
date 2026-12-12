@@ -137,7 +137,7 @@ foreach ($name in $Tests) {
     Stop-Rigs
     # In the rigs' own UserData, never the Saves folder every MENACE shares.
     foreach ($r in $rigs) { Copy-Item (Join-Path $PSScriptRoot "testsave\$($t.Save).save") (Join-Path $r "UserData\coop_test.save") -Force }
-    foreach ($r in $rigs) { Remove-Item (Join-Path $r "MelonLoader\Latest.log") -Force -ErrorAction SilentlyContinue }
+    foreach ($r in $rigs) { Clear-RigLog $r }
 
     $common = @("-coop_test", $t.Scenario, "-coop_rounds", "$($t.Rounds)", "-coop_players", "2",
                 "-coop_port", "$coopPort", "-coop_password", "rig-test-password")
@@ -176,7 +176,7 @@ foreach ($name in $Tests) {
             $gl | Set-Content (Join-Path $stageDir "m2-first.log") -Encoding utf8
             Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM2\\Menace\.exe$' } | Stop-Process -Force
             Start-Sleep 3
-            Remove-Item (Join-Path $rigs[1] "MelonLoader\Latest.log") -Force -ErrorAction SilentlyContinue
+            Clear-RigLog $rigs[1]
         }
         if (-not $verdict) {
             if ($t.GuestArgs) { $guest += $t.GuestArgs }

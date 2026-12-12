@@ -245,7 +245,7 @@ function Wait-ModReady($install, $label) {
 # A stale log is indistinguishable from a run that never started, so clear both
 # before launching rather than reasoning about timestamps afterwards.
 foreach ($i in $all) {
-    Remove-Item (Join-Path $i "MelonLoader\Latest.log") -Force -ErrorAction SilentlyContinue
+    Clear-RigLog $i
 }
 
 Set-CoopPrefs $h "Host" "M1-host"
