@@ -79,8 +79,8 @@ sections `[MenaceCoop_Network]` / `[MenaceCoop_Dev]`), copies the chosen test sa
 into each rig's `UserData` as `coop_test.save`, starts the host, waits until it
 is listening, then starts the guests. With `-AutoPlay` the host's **UI autopilot**
 (`UiAutopilot.cs`) loads the campaign, opens planning, launches the mission, and
-every machine's **self-test** (`SelfTest.cs`, or the AutoCombat brain if installed)
-plays its own squads. The run stops itself after `-MaxRounds` and parks on the
+every machine's **MenaceAutoCombat** plays its own squads. Co-op has no brain of its own:
+without that mod on the rigs no unit acts and the battle stays in round 1. The run stops itself after `-MaxRounds` and parks on the
 results screen.
 
 | Parameter | Meaning |
