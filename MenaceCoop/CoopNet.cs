@@ -673,7 +673,7 @@ internal static class CoopNet
 
     private static CoopMsg Hello() => new CoopMsg
     {
-        T = "hello", Ver = Plugin.PluginVersion, GVer = Plugin.GameFingerprint, Mods = ModList.Local,
+        T = "hello", Ver = Plugin.ReportedVersion, GVer = Plugin.GameFingerprint, Mods = ModList.Local,
         Key = Peers.LocalKey, Name = Peers.LocalCustomName,
     };
 

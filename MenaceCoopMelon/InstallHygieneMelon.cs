@@ -96,7 +96,7 @@ internal static class InstallHygiene
             }
 
             Check(Plugin.ModeSetting); Check(Plugin.HostAddress); Check(Plugin.Port);
-            Check(Plugin.PartnerSteamId); Check(Plugin.ShareCursor); Check(Plugin.ShareLine);
+            Check(Plugin.AllowDifferentModVersions); Check(Plugin.PartnerSteamId); Check(Plugin.ShareCursor); Check(Plugin.ShareLine);
             Check(Plugin.ShowPartnerCursor); Check(Plugin.ShowPartnerLine); Check(Plugin.ShowOwnerLabels);
             Check(Plugin.ManualTurnEnd); Check(Plugin.SequentialPhases);
             Check(Plugin.AutoCombat); Check(Plugin.LockGameSpeed); Check(Plugin.StallRecoverySeconds);

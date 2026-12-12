@@ -4,7 +4,12 @@ using System.Text.RegularExpressions;
 
 namespace MenaceCoop;
 
-// DIFFERENT GAME BUILDS DO NOT PLAY TOGETHER (0.8.1 triage, 2026-12-11).
+// DIFFERENT GAME BUILDS DO NOT PLAY TOGETHER (0.8.1 triage, 2026-12-11), AND
+// DIFFERENT VERSIONS OF THIS MOD ONLY WHEN BOTH SIDES ALLOW IT (user, 2026-12-12:
+// v5.3.0-v5.4.0 build other maps than v5.4.1). The setting AllowDifferentModVersions,
+// off by default, lets a different mod version in, with a red warning. Each side
+// judges for itself, so both need it; a side older than v5.4.1 has no check.
+// The game version has no such setting.
 //
 // Until v5.4.0 a mismatch was only reported: the host still sent its save and
 // both still entered missions, on builds whose rules and data differ. Now the
@@ -58,7 +63,43 @@ internal static class VersionGate
         $"DIFFERENT GAME VERSIONS -- you have {Readable(ours)}, {who} has {Readable(theirs)}. "
         + "Co-op is blocked until they match: update MENACE in Steam on the older one, restart the game and connect again.";
 
+    // ---- different versions of this mod ----
+
+    internal const string SettingLabel = "Allow different mod versions";
+
+    private static string ModText(string ours, string theirs, string who)
+    {
+        string a = Readable(ours) ?? "an unknown version", b = Readable(theirs) ?? "an unknown version";
+        string fix = "Install the same version on both: the older one must update";
+        if (Version.TryParse(a, out var va) && Version.TryParse(b, out var vb) && va != vb)
+            fix = va < vb ? $"YOU must update the co-op mod to {b}" : $"{who} must update the co-op mod to {a}";
+        return $"DIFFERENT CO-OP MOD VERSIONS -- you have {a}, {who} has {b}. Not connected, because the maps can differ. "
+            + $"{fix}, restart the game and connect again. "
+            + $"(To connect anyway, turn on \"{SettingLabel}\" in the co-op panel on both computers; it exists from v5.4.1 on.)";
+    }
+
+    private static bool RefuseModVersion(CoopMsg hello)
+    {
+        string ours = Plugin.ReportedVersion, theirs = hello.Ver;
+        if (ours == theirs) return false;
+        if (Plugin.AllowDifferentModVersions.Value)
+        {
+            Plugin.Logger.LogWarning($"[VERSION] Mod versions differ (ours {ours}, partner's {theirs}) -- let in by the setting AllowDifferentModVersions");
+            return false;
+        }
+        string who = Who(hello);
+        Block(hello, ModText(ours, theirs, who), ModText(theirs, ours, Peers.LocalCustomName ?? "the host"),
+            $"Refused {who}: their co-op mod is {Readable(theirs) ?? "unknown"}, yours is {ours} -- update the older one",
+            "Disconnected: different co-op mod versions -- update the older one, then join again");
+        return true;
+    }
+
     // ---- the block ----
+
+    // Prm of the host's "notice" that goes with a refusal. Older versions ignore it.
+    internal const int RefusalMark = 1;
+
+    private static string _leftStatus;                                     // guest: status line after leaving
 
     private static readonly HashSet<int> _refusedLinks = new();            // host; link ids are never reused
     private static readonly List<(Link link, float at)> _closing = new();  // host
@@ -84,16 +125,29 @@ internal static class VersionGate
         var verdict = Compare(ours, theirs);
         if (verdict == Verdict.Unreadable)
             Plugin.Logger.LogWarning($"[VERSION] Cannot compare game versions (ours '{ours}', partner's '{theirs ?? "none sent"}') -- NOT blocking. Check by hand that both run the same MENACE build.");
-        if (verdict != Verdict.Different)
+        if (verdict == Verdict.Different)
         {
-            _hostStatus = null;
-            CoopRunner.ClearBlockWarning();
-            return false;
+            string who = Who(hello);
+            Block(hello, Text(ours, theirs, who), Text(theirs, ours, Peers.LocalCustomName ?? "the host"),
+                $"Refused {who}: their game is {Readable(theirs)}, yours is {Readable(ours)} -- update the older one",
+                "Disconnected: different game versions -- update MENACE, then join again");
+            return true;
         }
+        if (RefuseModVersion(hello)) return true;
 
+        _hostStatus = null;
+        CoopRunner.ClearBlockWarning();
+        return false;
+    }
+
+    private static string Who(CoopMsg hello)
+        => Peers.Clean(hello.Name) ?? (CoopNet.Mode == CoopMode.Host ? "the joining player" : "the host");
+
+    // `forThem` is written from THEIR side. A guest with this check has its own text
+    // already; it is for one on an older MenaceCoop, or one whose setting lets us in.
+    private static void Block(CoopMsg hello, string text, string forThem, string hostStatus, string leftStatus)
+    {
         bool host = CoopNet.Mode == CoopMode.Host;
-        string who = Peers.Clean(hello.Name) ?? (host ? "the joining player" : "the host");
-        string text = Text(ours, theirs, who);
         // An older guest retries every 5 s; a banner the player has closed stays
         // closed through that, but a later attempt shows it again.
         bool fresh = !host || Now - _lastBlockAt > 30f;
@@ -105,24 +159,42 @@ internal static class VersionGate
             var link = HostLinks.ById(hello.ViaLink);
             if (link != null)
             {
-                // Written from THEIR side. A guest with this check has its own text
-                // already; this is for one on an older MenaceCoop.
-                HostLinks.Refuse(link, new CoopMsg { T = "notice", From = Peers.HostSeat, Data = Text(theirs, ours, Peers.LocalCustomName ?? "the host") });
+                HostLinks.Refuse(link, new CoopMsg { T = "notice", From = Peers.HostSeat, Prm = RefusalMark, Data = forThem });
                 _closing.Add((link, Now + LingerSeconds));
             }
-            _hostStatus = $"Refused {who}: their game is {Readable(theirs)}, yours is {Readable(ours)} -- update the older one";
+            _hostStatus = hostStatus;
             CoopNet.Status = _hostStatus;
+            CoopRunner.ShowBlockWarning(text, fresh);
         }
         else
         {
             Plugin.Logger.LogError($"[VERSION] BLOCKED: {text}");
-            _blockedGeneration = CoopNet.Generation;
-            _leaveAt = Now + LingerSeconds;
-            CoopNet.Status = text;
+            BlockGuest(text, leftStatus);
         }
-        CoopRunner.ShowBlockWarning(text, fresh);
-        return true;
     }
+
+    private static void BlockGuest(string text, string leftStatus)
+    {
+        _blockedGeneration = CoopNet.Generation;
+        _leaveAt = Now + LingerSeconds;
+        _leftStatus = leftStatus;
+        CoopNet.Status = text;
+        CoopRunner.ShowBlockWarning(text, true);
+    }
+
+    // Guest: our own check let the host in, the host's check refused us. Without this
+    // the closed connection would be retried every 5 s with no word on screen.
+    internal static void OnRefusedByHost(string text)
+    {
+        if (CoopNet.Mode != CoopMode.Guest) return;
+        Plugin.Logger.LogError($"[VERSION] REFUSED BY HOST: {text}");
+        BlockGuest(text, "Disconnected: the host refused a different version -- see the message, then join again");
+    }
+
+#if COOP_DEVTOOLS
+    internal static int AllowAfterRefusals;   // -coop_allowmodver N: turn the setting on after N refusals
+    internal static bool LeftAfterRefusal;    // the dev autopilot must not go on alone and start a battle
+#endif
 
     // Every frame, main thread, from CoopRunner.
     internal static void Tick()
@@ -134,6 +206,13 @@ internal static class VersionGate
             _closing.RemoveAt(i);
             HostLinks.CloseRefused(link);
             Plugin.Logger.LogInfo($"[VERSION] Closed refused link {link.Id}; they can join again once the versions match");
+#if COOP_DEVTOOLS
+            if (AllowAfterRefusals > 0 && --AllowAfterRefusals == 0)
+            {
+                Plugin.AllowDifferentModVersions.Value = true;
+                Plugin.Logger.LogInfo("[DEVTOOLS] AllowDifferentModVersions turned ON");
+            }
+#endif
             // Closing rewrites the status line; with nobody else here, keep the reason.
             if (_hostStatus != null && CoopNet.Mode == CoopMode.Host && HostLinks.Count == 0) CoopNet.Status = _hostStatus;
         }
@@ -144,7 +223,10 @@ internal static class VersionGate
         string why = CoopNet.Status;
         _blockedGeneration = -1;
         CoopNet.Stop();
-        CoopNet.Status = "Disconnected: different game versions -- update MENACE, then join again";
+        CoopNet.Status = _leftStatus;
+#if COOP_DEVTOOLS
+        LeftAfterRefusal = true;
+#endif
         Plugin.Logger.LogInfo($"[VERSION] Left the session; joining again is possible once the versions match ({why})");
     }
 }

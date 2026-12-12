@@ -24,8 +24,13 @@ namespace MenaceCoop;
 //   -coop_lag ms[,jitter]       simulated slow link (dev builds)
 //   -coop_loop                  chain into the next mission
 //   -coop_fakever V             report game version V to the partner (dev builds; VersionGate test)
+//   -coop_fakemodver V          report mod version V to the partner (dev builds; mod mismatch warning)
+//   -coop_allowmodver N         turn AllowDifferentModVersions on: 0 = now, N = after N refusals (dev builds)
+//   -coop_alone hosting|later|solo (solo = co-op stays off)   the host starts a battle by itself, hosting from the start or only
+//                               once the battle is up (dev builds; MapLab.cs)
 //   -coop_loadtest              load UserData\coop_test.save at the title (hand tests)
 //   -coop_sound                 keep the rig's sound (dev builds mute it)
+//   -coop_photo                 page photos, the same moment on both screens (dev builds; RigPhoto.cs)
 //   -coop_shots                 pictures of every screen and round (dev builds; RigShots.cs)
 //   -coop_run ID                tag for this start, repeated in the [SAVEGUARD] OK line
 //
@@ -92,6 +97,11 @@ internal static class LaunchArgs
                     RigShots.On = true; Note("[DEVTOOLS] pictures");
 #endif
                     break;
+                case "-coop_photo":
+#if COOP_DEVTOOLS
+                    RigPhoto.On = true; Note("[DEVTOOLS] page photos");
+#endif
+                    break;
                 case "-coop_maplab":
 #if COOP_DEVTOOLS
                     MapLab.Lab = true; Note("[DEVTOOLS] map lab");
@@ -110,6 +120,13 @@ internal static class LaunchArgs
                 case "-coop_prepfirst":
 #if COOP_DEVTOOLS
                     Plugin.ModeSetting.Value = "Off"; MapLab.PrepFirst = true; Note("[DEVTOOLS] prep before hosting");
+#endif
+                    break;
+                case "-coop_alone":
+#if COOP_DEVTOOLS
+                    MapLab.Alone = next ?? "hosting"; if (next != null) i++;
+                    if (MapLab.Alone is "later" or "solo") Plugin.ModeSetting.Value = "Off";
+                    UiAutopilot.LoadPinnedAtTitle = true; Note("[DEVTOOLS] battle started alone, " + MapLab.Alone);
 #endif
                     break;
                 case "-coop_run":
@@ -138,6 +155,24 @@ internal static class LaunchArgs
                     if (next != null) { Plugin.GameFingerprint = next; i++; Note("[DEVTOOLS] pretending to be game " + next); }
 #else
                     Plugin.Logger.LogWarning("[ARGS] -coop_fakever needs a dev build"); if (next != null) i++;
+#endif
+                    break;
+                case "-coop_fakemodver":
+#if COOP_DEVTOOLS
+                    if (next != null) { Plugin.ReportedVersion = next; i++; Note("[DEVTOOLS] pretending to be mod " + next); }
+#else
+                    Plugin.Logger.LogWarning("[ARGS] -coop_fakemodver needs a dev build"); if (next != null) i++;
+#endif
+                    break;
+                case "-coop_allowmodver":
+#if COOP_DEVTOOLS
+                    if (int.TryParse(next, out int refusals))
+                    {
+                        i++; Note("[DEVTOOLS] different mod versions allowed after " + refusals + " refusal(s)");
+                        if (refusals > 0) VersionGate.AllowAfterRefusals = refusals; else Plugin.AllowDifferentModVersions.Value = true;
+                    }
+#else
+                    Plugin.Logger.LogWarning("[ARGS] -coop_allowmodver needs a dev build"); if (next != null) i++;
 #endif
                     break;
                 default:

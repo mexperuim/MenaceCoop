@@ -3192,7 +3192,7 @@ internal static class Replication
             case "hello":
             {
                 Plugin.Logger.LogInfo($"[NET] Partner hello: mod {m.Ver}, game {m.GVer ?? "?"}, name '{m.Name ?? "?"}'");
-                // Different game builds: no seat, so no save sync and no mission entry.
+                // Different game builds or mod versions: no seat, so no save sync and no mission entry.
                 if (VersionGate.Refuse(m)) break;
                 if (CoopNet.Mode == CoopMode.Host)
                 {
@@ -3202,7 +3202,7 @@ internal static class Replication
                 }
                 else
                     Peers.NoteHost(m);
-                bool modMismatch = m.Ver != Plugin.PluginVersion;
+                bool modMismatch = m.Ver != Plugin.ReportedVersion;
                 // Same version, different game files (another version never gets here).
                 bool gameMismatch = VersionGate.Compare(Plugin.GameFingerprint, m.GVer) == VersionGate.Verdict.SizeOnly;
                 if (gameMismatch)
@@ -3213,10 +3213,11 @@ internal static class Replication
                 }
                 else if (modMismatch)
                 {
-                    Plugin.Logger.LogWarning($"[NET] Mod version mismatch: partner {m.Ver}, you {Plugin.PluginVersion}");
-                    CoopNet.Status = $"MOD VERSION MISMATCH! partner {m.Ver}, you {Plugin.PluginVersion} -- update the mod";
+                    Plugin.Logger.LogWarning($"[NET] Mod version mismatch: partner {m.Ver}, you {Plugin.ReportedVersion}");
+                    CoopNet.Status = $"MOD VERSION MISMATCH! partner {m.Ver}, you {Plugin.ReportedVersion} -- update the mod";
+                    // Only with AllowDifferentModVersions on (VersionGate).
                     // Always shown: v5.3.0-v5.4.0 build other maps than later versions (#103).
-                    CoopRunner.ShowCriticalWarning($"DIFFERENT MOD VERSIONS (partner {m.Ver}, you {Plugin.PluginVersion}) -- you can get different maps. Use the same version of the co-op mod on every computer.");
+                    CoopRunner.ShowCriticalWarning($"DIFFERENT MOD VERSIONS (partner {m.Ver}, you {Plugin.ReportedVersion}) -- you can get different maps. Use the same version of the co-op mod on every computer.");
                 }
 
                 // ---- CONTENT MODS -------------------------------------------
@@ -3782,6 +3783,14 @@ internal static class Replication
 
             case "skill":
             {
+                // All squads lost: the guest's battle ends by itself, seconds before the host's.
+                // A shot replayed after that hits a battle being taken down, and the game's
+                // exception opens its error window (2026-12-12). Nobody waits for an answer.
+                if (CoopNet.Mode == CoopMode.Guest && SessionSync.ResultScreenOpen)
+                {
+                    Plugin.Logger.LogInfo($"[SYNC] Late skill {m.SkillId} at ({m.TX},{m.TY}) ignored -- this battle is over here");
+                    break;
+                }
                 var actor = ResolveOrderActor(m);
                 var skill = actor?.GetSkills()?.GetSkillByID(m.SkillId)?.TryCast<Skill>();
                 // #4b: A MINION COMMAND NAMES THE MINION. The wardog's strike
@@ -4291,6 +4300,7 @@ internal static class Replication
 
             case "notice":
                 Plugin.Logger.LogWarning($"[SESSION] Host notice: {m.Data}");
+                if (m.Prm == VersionGate.RefusalMark) { VersionGate.OnRefusedByHost(m.Data ?? ""); break; }
                 CoopRunner.ShowVersionWarning(m.Data ?? "", sticky: true);
                 break;
             case "mloot":

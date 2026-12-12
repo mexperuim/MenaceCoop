@@ -21,11 +21,24 @@ internal static class MapLab
 {
     internal static bool Lab, PrepFirst;     // LaunchArgs
     internal static string Biome;            // prepfirst: part of a biome name, e.g. forest
+    internal static string Alone;            // "hosting" or "later": the host starts a battle by itself
     private static bool _started;
+    private static float _aloneUpAt;
     private static readonly int[] Seeds = { 361877, 4602912, 77123456 };
 
     internal static void Tick()
     {
+        if (Alone == "later" && !_started && SelfTest.OnDevRig)
+        {
+            bool up = Il2CppMenace.Tactical.TacticalManager.Get()?.GetMap()?.IsReady() ?? false;
+            if (!up) { _aloneUpAt = 0f; return; }
+            if (_aloneUpAt == 0f) _aloneUpAt = Time.realtimeSinceStartup;
+            if (Time.realtimeSinceStartup - _aloneUpAt < 5f) return;
+            _started = true;
+            CoopNet.Start(CoopMode.Host, Plugin.HostAddress.Value, Plugin.Port.Value);
+            Say("hosting started in a battle begun alone");
+            return;
+        }
         if (_started || !(Lab || PrepFirst) || !SelfTest.OnDevRig || !CoopRunner.TitleScreenUp()) return;
         _started = true;
         UiAutopilot.LoadPinnedAtTitle = true;
@@ -65,6 +78,13 @@ internal static class MapLab
                 foreach (var b in Resources.FindObjectsOfTypeAll<BiomeTemplate>()) if (b != null && b.name.Contains(Biome, StringComparison.OrdinalIgnoreCase)) want = b;
                 if (want == null) { Say("FAILED: no biome like " + Biome); yield break; }
                 mission.SetBiome(want); mission.SetPreview(null);
+            }
+            if (RigPhoto.On)        // photos: host from the strategy screen, with the biome already set
+            {
+                var off = RigPhoto.Offline(); while (off.MoveNext()) yield return off.Current;
+                CoopNet.Start(CoopMode.Host, Plugin.HostAddress.Value, Plugin.Port.Value);
+                var strat = RigPhoto.Strategy(); while (strat.MoveNext()) yield return strat.Current;
+                yield break;
             }
             Say($"opening prep alone: mission {mission.GetIdx()} seed {mission.GetSeed()} biome {mission.GetBiome()?.name} connected={CoopNet.Connected} mode={CoopNet.Mode}");
             if (!MissionPrepUIScreen.TryOpen(mission)) { Say("FAILED: prep did not open"); yield break; }

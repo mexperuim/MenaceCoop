@@ -109,6 +109,9 @@ internal static class SpawnScenarios
         }
     }
 
+#if COOP_DEVTOOLS
+    internal static IEnumerable<Actor> PhotoSquads(TacticalManager tm) => PlayerUnits(tm, null, false);
+#endif
     private static Actor First(IEnumerable<Actor> e) { foreach (var a in e) return a; return null; }
 
     private static bool PlayerPhase(TacticalManager tm)

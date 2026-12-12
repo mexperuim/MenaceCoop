@@ -952,6 +952,13 @@ public class CoopRunner : MonoBehaviour
             _thinkingLabel.style.color = new StyleColor(new Color(0.62f, 0.85f, 0.62f, 1f));
             _container.Add(_thinkingLabel);
 
+            var versionHeader = new Label("CONNECTION");
+            StyleLabel(versionHeader);
+            versionHeader.style.unityFontStyleAndWeight = FontStyle.Bold;
+            versionHeader.style.marginTop = new StyleLength(6f);
+            _container.Add(versionHeader);
+            _container.Add(MakeToggle(VersionGate.SettingLabel + ": ", Plugin.AllowDifferentModVersions));
+
             // On-screen notifications. Some players find the orange banner
             // firing constantly during a battle distracting -- turning it off
             // hides the notification only; corrections still happen and are
@@ -1915,6 +1922,22 @@ public class CoopRunner : MonoBehaviour
             Plugin.Logger.LogWarning($"[UI] Could not set menu entry label: {e.Message}");
         }
     }
+
+#if COOP_DEVTOOLS
+    // Page photos: the panel without the rig's address, password or Steam ID.
+    internal static void PhotoPanel(bool open)
+    {
+        if (_container == null || _root == null) return;
+        if (!open) { _container.RemoveFromHierarchy(); if (_collapsed.parent == null) _root.Add(_collapsed); return; }
+        _ipField.value = ""; _steamIdField.value = ""; _passwordField.value = "";
+        _steamIdLabel.style.display = new StyleEnum<DisplayStyle>(DisplayStyle.None);
+        ShowPanel();
+    }
+#endif
+
+#if COOP_DEVTOOLS
+    internal static void PhotoAssign() { if (_assignRows != null) _panelScroll?.ScrollTo(_assignRows); }
+#endif
 
     private static void ShowPanel()
     {

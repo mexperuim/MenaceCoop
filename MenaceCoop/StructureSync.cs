@@ -268,13 +268,13 @@ internal static class StructureSyncPatches
     // Refuse a local destruction the partner owns; the relayed one will arrive.
     [HarmonyPatch(typeof(Structure), nameof(Structure.Die))]
     [HarmonyPrefix]
-    private static bool BeforeDie(Structure __instance, out bool __state)
+    private static bool BeforeDie(Structure __instance, out int[] __state)
     {
-        __state = false;
+        __state = null;
         if (StructureSync.ApplyingRelay || TacticalManager.Get() == null) return true;
         // Host alone: it is the authority on everything, and the kill is journaled (#57).
-        if (!CoopNet.Connected) { __state = CoopNet.Hosting; return true; }
-        if (StructureSync.ForceAuthority || StructureSync.Authoritative(__instance)) { __state = true; return true; }
+        if (!CoopNet.Connected) { if (CoopNet.Hosting) __state = Position(__instance); return true; }
+        if (StructureSync.ForceAuthority || StructureSync.Authoritative(__instance)) { __state = Position(__instance); return true; }
         Plugin.Logger.LogInfo($"[STRUCT] '{StructureSync.Name(__instance)}' at {StructureSync.Where(__instance)} would die here, but the partner owns that shot -- asked them to destroy it");
         StructureSync.RequestDie(__instance);
         return false;
@@ -282,16 +282,29 @@ internal static class StructureSyncPatches
 
     [HarmonyPatch(typeof(Structure), nameof(Structure.Die))]
     [HarmonyPostfix]
-    private static void AfterDie(Structure __instance, bool __state)
+    private static void AfterDie(Structure __instance, int[] __state)
     {
-        if (!__state) return;
+        if (__state == null) return;
         try
         {
-            var p = __instance.GetTile()?.GetTilePos();
-            if (p == null) return;
-            CoopNet.Send(new CoopMsg { T = "sdie", AX = p.Value.x, AY = p.Value.y });
-            Plugin.Logger.LogInfo($"[STRUCT] '{StructureSync.Name(__instance)}' at ({p.Value.x},{p.Value.y}) destroyed here -- relayed");
+            CoopNet.Send(new CoopMsg { T = "sdie", AX = __state[0], AY = __state[1] });
+            Plugin.Logger.LogInfo($"[STRUCT] '{StructureSync.Name(__instance)}' at ({__state[0]},{__state[1]}) destroyed here -- relayed");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[STRUCT] relay failed: {e.Message}"); }
+    }
+
+    // Read BEFORE Die(): since game v0.8 the structure has left its tile when Die()
+    // returns, so reading it afterwards dropped the relay without a word and the
+    // structure stayed up on the other screen (loop 2026-12-12, cache at (23,7)).
+    private static int[] Position(Structure s)
+    {
+        try
+        {
+            var p = s.GetTile()?.GetTilePos();
+            if (p != null) return new[] { (int)p.Value.x, (int)p.Value.y };
         }
         catch { }
+        Plugin.Logger.LogWarning($"[STRUCT] '{StructureSync.Name(s)}' dies here but has no tile -- NOT relayed");
+        return null;
     }
 }

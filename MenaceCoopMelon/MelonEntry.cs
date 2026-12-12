@@ -43,7 +43,8 @@ public class Plugin : MelonMod
     // than restarted, so a version number never means two different things. The
     // BepInEx build stays frozen at 3.14.0 as the last of its line. v5 is
     // reserved for more than two players (user, 2026-09-27).
-    public const string PluginVersion = "5.4.0";   // v5: 2-4 players (user 2026-10-04: release as v5)
+    public const string PluginVersion = "5.4.1";   // v5: 2-4 players (user 2026-10-04: release as v5)
+    internal static string ReportedVersion = PluginVersion;   // what partners are told; only -coop_fakemodver (dev builds) changes it
 
     internal static LogShim Logger;
 
@@ -77,6 +78,7 @@ public class Plugin : MelonMod
     internal static MelonPreferences_Entry<string> PlayerName;
     internal static MelonPreferences_Entry<string> InstallId;
     internal static MelonPreferences_Entry<int> MaxPlayers;
+    internal static MelonPreferences_Entry<bool> AllowDifferentModVersions;
     internal static MelonPreferences_Entry<bool> ShareCursor;
     internal static MelonPreferences_Entry<bool> ShareLine;
     internal static MelonPreferences_Entry<bool> ShowPartnerCursor;
@@ -192,6 +194,8 @@ public class Plugin : MelonMod
             "How auto combat picks a target and weapon. blend: the game's hit chance / expected damage / threat numbers blended with the enemy AI's own valuation (default). engine: the game's numbers only. ai: the enemy AI's valuation only.");
         AutoCombat = main.CreateEntry("AutoCombat", false, "AutoCombat",
             "AUTO COMBAT: the mod fights YOUR squads for you -- advance to cover, shoot the toughest target in range, use support skills, end the turn. It only ever controls your own units, so you and your partner can each choose independently. Take over at any time: any click or key press pauses it briefly. Basic tactics, not a clever general.");
+        AllowDifferentModVersions = net.CreateEntry("AllowDifferentModVersions", false, "AllowDifferentModVersions",
+            "Connect even when the other player has a different version of this mod. Off: the connection is refused and both players are told who must update. On: you connect with a red warning, and the two of you can get different maps. Both players need it on. It does not cover different versions of the game itself.");
         LockGameSpeed = main.CreateEntry("LockGameSpeed", true, "LockGameSpeed",
             "Force normal (1x) movement/animation speed while connected. Speeding up changes animation and event timing, so reaction fire and interrupts resolve at different moments on each machine -- a known desync source.");
         StallRecoverySeconds = main.CreateEntry("StallRecoverySeconds", 180f, "StallRecoverySeconds",
@@ -313,6 +317,9 @@ public class Plugin : MelonMod
             typeof(EffectSyncPatches), typeof(KillCreditPatches),
             typeof(LootSyncPatches),
             typeof(RallySync),
+#if COOP_DEVTOOLS
+            typeof(RigPhoto.Fight),
+#endif
         };
 
         // A [HarmonyPatch] class missing from the list above was silently never
@@ -369,7 +376,8 @@ public class Plugin : MelonMod
     // Created at LATE init: Unity's first 'Start' has run by then, which is what
     // BepInEx's AddComponent<T>() waited for.
 #if COOP_DEVTOOLS
-    public override void OnUpdate() { SaveGuard.Check(); RigQuiet.Tick(); RigShots.Tick(); MapLab.Tick(); MapCheck.Tick(); }
+    public override void OnUpdate() { SaveGuard.Check(); GameErrors.Tick(); RigQuiet.Tick(); RigShots.Tick(); MapLab.Tick(); MapCheck.Tick(); RigPhoto.Tick(); RigPhoto.SquadsTick(); }
+    public override void OnLateUpdate() => RigPhoto.LateTick();
 #endif
 
     public override void OnLateInitializeMelon()

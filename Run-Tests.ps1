@@ -60,6 +60,32 @@ $Catalog = [ordered]@{
                    First = @{ GuestArgs = @("-coop_fakever", "v0.0.1+1"); Host = @('\[VERSION\] REFUSED link', '\[VERSION\] Closed refused link'); Guest = @('\[VERSION\] BLOCKED', '\[VERSION\] Left the session')
                               Deny = @('Sync save requested', '\[PEER\] .* -> seat', '\[FILE\] Incoming', '\[TRACE:G\]') }
                    Host = @('\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
+    # Two refusals, then both sides have AllowDifferentModVersions on (the host turns it on after
+    # the second). 1: the guest judges for itself. 2: the guest allows it, the host does not.
+    modmismatch = @{ Scenario = "none"; Rounds = 3; Save = "coop_start"; Note = "a guest on mod v5.4.0 is refused, and let in with a red warning once both allow it"
+                   HostArgs = @("-coop_allowmodver", "2")
+                   First = @(
+                       @{ GuestArgs = @("-coop_fakemodver", "5.4.0"); Host = @('\[VERSION\] REFUSED link .*M2-guest must update', '\[VERSION\] Closed refused link'); Guest = @('\[VERSION\] BLOCKED: .*YOU must update the co-op mod to 5\.4\.1', '\[VERSION\] Left the session')
+                          Deny = @('Sync save requested', '\[PEER\] .* -> seat', '\[FILE\] Incoming', '\[TRACE:G\]') },
+                       @{ GuestArgs = @("-coop_fakemodver", "5.4.0", "-coop_allowmodver", "0"); Host = @('(?s)\[VERSION\] REFUSED link.*\[VERSION\] REFUSED link', 'AllowDifferentModVersions turned ON'); Guest = @('\[VERSION\] REFUSED BY HOST: .*YOU must update', '\[VERSION\] Left the session')
+                          Deny = @('\[PEER\] .* -> seat', '\[FILE\] Incoming', '\[TRACE:G\]') })
+                   GuestArgs = @("-coop_fakemodver", "5.4.0", "-coop_allowmodver", "0")
+                   Host = @('let in by the setting', '\[NET\] Mod version mismatch: partner 5\.4\.0', '\[TRACE:H\] r=3'); Guest = @('let in by the setting', '\[NET\] Mod version mismatch: partner .*, you 5\.4\.0', '\[TRACE:G\] r=3') }
+    # GuestAfter = start the guest only when the host's log shows this. NoBattleSave = the
+    # normal battle-start exchange does not happen here. Fail = extra failure lines.
+    alonehost = @{ Scenario = "none"; Rounds = 12; Save = "coop_mid"; Note = "the host starts a battle alone while hosting; the guest joins it and has the same map"
+                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Host battle started with nobody connected'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER')
+                   Host = @('recording its entry'); Guest = @("Guest caught up with the host's battle", 'Map fingerprints MATCH') }
+    alonelater = @{ Scenario = "none"; Rounds = 12; Save = "coop_mid"; Note = "the host starts a battle with co-op off and hosts during it: both are told it cannot be joined"
+                   HostArgs = @("-coop_alone", "later"); GuestAfter = 'hosting started in a battle begun alone'; NoBattleSave = $true; Fail = @('MAPS DIFFER')
+                   Host = @('Partner joined during a battle the host started alone'); Guest = @('Host notice: The host is in a battle that started before') }
+    # Solo = M1 only, co-op off. Is an error in the game's red window ours or the game's own?
+    solosound = @{ Scenario = "none"; Rounds = 2; Save = "coop_mid"; Solo = $true; NoBattleSave = $true; Note = "control: co-op off, sound on, a battle left in round 3"
+                   HostArgs = @("-coop_alone", "solo", "-coop_sound"); Host = @('ResultNext worked'); Guest = @() }
+    solomuted = @{ Scenario = "none"; Rounds = 2; Save = "coop_mid"; Solo = $true; NoBattleSave = $true; Note = "control: co-op off, muted like every rig, a battle left in round 3"
+                   HostArgs = @("-coop_alone", "solo"); Host = @('ResultNext worked'); Guest = @() }
+    structure = @{ Scenario = "structure"; Rounds = 4; Save = "coop_mid"; Note = "a structure destroyed on the host also goes on the guest, and the maps still match afterwards"; Fail = @('MAPS DIFFER')
+                   Host = @("\[STRUCT\] '.*' at .* destroyed here -- relayed", '\[TRACE:H\] r=3'); Guest = @("(?s)\[STRUCT\] '.*' at [^\n]* destroyed \(partner's shot\).*Map fingerprints MATCH", '\[TRACE:G\] r=3') }
     verunknown = @{ Scenario = "none"; Rounds = 3; Save = "coop_start"; Note = "a guest whose game version cannot be read is NOT refused"
                    GuestArgs = @("-coop_fakever", "unknown"); Host = @('\[VERSION\] Cannot compare', '\[TRACE:H\] r=3'); Guest = @('\[TRACE:G\] r=3') }
 }
@@ -149,18 +175,21 @@ foreach ($name in $Tests) {
     # Each rig has its own save folder (SaveGuard.cs), so the mission autosave must be
     # made there and the guest must really receive it: "already identical" proves nothing.
     foreach ($r in $rigs) { Clear-RigSaves $r }
-    $wantH += @('\[SAVEFILE\] wrote auto_', '\[SESSION\] Battle save ')
-    $wantG += @('\[FILE\] Wrote .*MenaceM2.*coop_rigsaves.*auto_.*\.save')
+    $wantH += @('\[SAVEFILE\] wrote auto_')
+    if (-not $t.NoBattleSave) { $wantH += @('\[SESSION\] Battle save ') }
+    if (-not $t.NoBattleSave) { $wantG += @('\[FILE\] Wrote .*MenaceM2.*coop_rigsaves.*auto_.*\.save') }
     $noGuard = "did not prove it saves to its own folder (a dev build is needed) -- all rigs closed, battery stopped"
     $savesBefore = Get-SavesState
     $verdict = $null; $why = @(); $run = New-RunId
-    Start-Rig $rigs[0] (@("-coop_host", "-coop_name", "M1-host", "-coop_run", $run) + $common)
+    Start-Rig $rigs[0] (@("-coop_host", "-coop_name", "M1-host", "-coop_run", $run) + $common + @($t.HostArgs | Where-Object { $_ }))
     if (-not (Wait-SaveGuard $rigs[0] $run)) { Stop-Rigs; $abort = $true; $verdict = "FAIL"; $why += "host $noGuard" }
     elseif (-not (Wait-Ready $rigs[0])) { $verdict = "FAIL"; $why += "host mod never reported loaded" }
     else {
         $guest = @("-coop_guest", "127.0.0.1", "-coop_name", "M2-guest") + $common
-        if ($t.First) {
-            $f = $t.First
+        $stage = 0
+        foreach ($f in @($t.First | Where-Object { $_ })) {
+            if ($verdict) { break }
+            $stage++
             $run = New-RunId
             Start-Rig $rigs[1] ($guest + $f.GuestArgs + @("-coop_run", $run))
             if (-not (Wait-SaveGuard $rigs[1] $run)) { Stop-Rigs; $abort = $true; $verdict = "FAIL"; $why += "guest $noGuard" }
@@ -173,15 +202,22 @@ foreach ($name in $Tests) {
             if ($ok) { Start-Sleep 20; $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log"); $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log") }   # still quiet after it?
             $denied = @($f.Deny | Where-Object { $hl -match $_ -or $gl -match $_ })
             if ($abort) { }
-            elseif (-not $ok) { $verdict = "FAIL"; $why += "first stage: expected lines never appeared" }
-            elseif ($denied.Count -gt 0) { $verdict = "FAIL"; $why += "first stage logged what it must not: $($denied -join ' | ')" }
+            elseif (-not $ok) { $verdict = "FAIL"; $why += "refusal stage ${stage}: expected lines never appeared" }
+            elseif ($denied.Count -gt 0) { $verdict = "FAIL"; $why += "refusal stage $stage logged what it must not: $($denied -join ' | ')" }
             $stageDir = Join-Path $outRoot $name; New-Item -ItemType Directory -Force $stageDir | Out-Null
-            $gl | Set-Content (Join-Path $stageDir "m2-first.log") -Encoding utf8
+            $gl | Set-Content (Join-Path $stageDir "m2-first$stage.log") -Encoding utf8
             Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM2\\Menace\.exe$' } | Stop-Process -Force
             Start-Sleep 3
             Clear-RigLog $rigs[1]
         }
-        if (-not $verdict) {
+        if (-not $verdict -and $t.GuestAfter) {
+            $until = (Get-Date).AddMinutes(5)
+            while ((Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log")) -notmatch $t.GuestAfter) {
+                if ((Get-Date) -gt $until) { $verdict = "FAIL"; $why += "host never logged: $($t.GuestAfter)"; break }
+                Start-Sleep 2
+            }
+        }
+        if (-not $verdict -and -not $t.Solo) {
             if ($t.GuestArgs) { $guest += $t.GuestArgs }
             $run = New-RunId
             Start-Rig $rigs[1] ($guest + @("-coop_run", $run))
@@ -195,17 +231,18 @@ foreach ($name in $Tests) {
         Start-Sleep 3
         $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log")
         $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log")
-        $bad = @($FailPatterns | Where-Object { $t.Allow -notcontains $_ } | Where-Object { $hl -match $_ -or $gl -match $_ })
+        $bad = @($FailPatterns + @($t.Fail | Where-Object { $_ }) | Where-Object { $t.Allow -notcontains $_ } | Where-Object { $hl -match $_ -or $gl -match $_ })
         $missH = @($wantH | Where-Object { $hl -notmatch $_ })
         $missG = @($wantG | Where-Object { $gl -notmatch $_ })
         $round = 0; foreach ($m in [regex]::Matches($hl, '\[TRACE:H\] r=(\d+)')) { $round = [Math]::Max($round, [int]$m.Groups[1].Value) }
         $alive = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[12]\\' }).Count
-        $over = ($round -gt $t.Rounds) -or ($EndPatterns | Where-Object { $hl -match $_ }) -or ($alive -lt 2)
+        $need = if ($t.Solo) { 1 } else { 2 }
+        $over = (-not $t.Solo -and (($round -gt $t.Rounds) -or ($EndPatterns | Where-Object { $hl -match $_ }))) -or ($alive -lt $need)
         if ($bad.Count -gt 0) { $verdict = "FAIL"; $why += "failure line(s): $($bad -join ' | ')" }
         elseif ($missH.Count + $missG.Count -eq 0) { $verdict = "PASS" }
         elseif ($over -or ((Get-Date) - $start).TotalMinutes -gt $WatchdogMin) {
             $verdict = "FAIL"
-            if ($alive -lt 2) { $why += "a game exited" }
+            if ($alive -lt $need) { $why += "a game exited" }
             elseif (-not $over) { $why += "watchdog: nothing decided in $WatchdogMin min (round $round)" }
             else { $why += "run ended at round $round" }
             if ($missH) { $why += "host never logged: $($missH -join ' | ')" }
@@ -213,7 +250,7 @@ foreach ($name in $Tests) {
         }
     }
     if ($hl -notmatch '\[PATCHES\] OK: all' -and $verdict -eq "PASS") { $verdict = "FAIL"; $why += "host has no [PATCHES] OK line" }
-    if ($gl -notmatch '\[PATCHES\] OK: all' -and $verdict -eq "PASS") { $verdict = "FAIL"; $why += "guest has no [PATCHES] OK line" }
+    if (-not $t.Solo -and $gl -notmatch '\[PATCHES\] OK: all' -and $verdict -eq "PASS") { $verdict = "FAIL"; $why += "guest has no [PATCHES] OK line" }
 
     $dir = Join-Path $outRoot $name; New-Item -ItemType Directory -Force $dir | Out-Null
     Stop-Rigs

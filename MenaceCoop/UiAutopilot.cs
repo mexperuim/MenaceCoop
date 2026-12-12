@@ -371,9 +371,14 @@ internal static class UiAutopilot
         // v5 rigs: wait for EVERY expected player before driving anything, or the
         // mission starts with the late ones outside it.
 #if COOP_DEVTOOLS
+        if (RigPhoto.Hold) return;
+        if (VersionGate.LeftAfterRefusal) return;   // refused: a player would be reading the message, not starting a battle alone
         if (MapLab.Lab || (MapLab.PrepFirst && CoopNet.Mode == CoopMode.Off)) return;   // MapLab drives until it hosts
 #endif
         int want = System.Math.Max(2, Plugin.SelfTestPlayers?.Value ?? 2) - 1;
+#if COOP_DEVTOOLS
+        if (MapLab.Alone != null) want = 0;   // this test is about a battle the host starts by themselves
+#endif
         if (CoopNet.Mode == CoopMode.Host && CoopNet.ClientCount < want)
         {
             if (!_waitedForPlayers) Plugin.Logger.LogInfo($"[UIAUTO] waiting for {want} client(s) ({CoopNet.ClientCount} connected)");
@@ -539,6 +544,9 @@ internal static class UiAutopilot
                 // Saves that already have squads assigned reach Press on the
                 // first tick exactly as before: nothing below runs for them.
                 if (prep != null && !LaunchEnabled(prep) && AssignSquads(prep)) return;
+#if COOP_DEVTOOLS
+                if (RigPhoto.PrepHold()) return;
+#endif
                 Press(prep?.m_StartMissionButton, "StartMission");
                 return;
             }
@@ -631,6 +639,9 @@ internal static class UiAutopilot
     // without relying on the array's order or on the clickable registry (which
     // never captured them -- these are NavigationButtons, built through a ctor
     // the registry hook does not see).
+#if COOP_DEVTOOLS
+    internal static void PhotoNav(string name) { _pressAttempts.Clear(); PressNav(name); }
+#endif
     private static bool PressNav(string buttonName)
     {
         try

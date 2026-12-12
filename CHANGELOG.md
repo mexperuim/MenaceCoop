@@ -10,7 +10,9 @@ Newest first. Dates are development dates.
 
 ---
 
-## Unreleased
+## v5.4.1 - 2026-12-12 - MENACE v0.8.1
+
+Everyone in the session must update: v5.4.1 and older versions build different maps.
 
 ### Changed
 
@@ -18,6 +20,12 @@ Newest first. Dates are development dates.
   connection is refused before any save is sent or a mission starts, and both players
   see a message naming both versions. Update the older game, restart it and join again.
   A version that cannot be read is not refused.
+- Players with different versions of this mod are refused too. Both players see a message
+  naming both versions and who must update. To connect anyway, both players turn on
+  "Allow different mod versions" in the co-op panel (setting `AllowDifferentModVersions`,
+  off by default); a red warning then stays until clicked. A player on v5.4.0 or older
+  does not have the new message: their panel shows "MOD VERSION MISMATCH" for a moment,
+  then "Disconnected, retrying in 5s...", over and over.
 
 ### Fixed
 
@@ -25,8 +33,15 @@ Newest first. Dates are development dates.
   hosting. Rocks and cover stood in other places on each screen, and enemies could be
   inside a rock. Present since v5.3.0. Every player must update: this version and an
   older one build different maps.
-- If the maps still differ, or the players have different versions of this mod, a red
-  message now says so on screen. Before, it was mostly only in the log.
+- If the maps still differ, a red message now says so on screen. Before, it was mostly
+  only in the log.
+- After rejoining a battle, trees and rocks that a vehicle had flattened no longer still
+  stand, and give cover, on the rejoining player's screen.
+- When all squads are lost, a late enemy shot no longer plays on the joining player's result
+  screen, where it could open the game's error window.
+- A structure destroyed by one player (a weapon cache, a wall, a building) now also
+  goes on the other player's screen. On MENACE v0.8 it could stay standing there and
+  still give cover.
 - The log no longer says the mod was built against MENACE v0.7.17.
 
 ## v5.4.0 - 2026-12-09 - MENACE v0.8.0

@@ -1,9 +1,25 @@
-﻿# MenaceCoop v5.4.0 (MelonLoader)
+﻿# MenaceCoop v5.4.1 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.4.1
+Tested on MENACE v0.8.1. **Everyone in the session must update:** this version and older ones
+build different maps.
+- Fixed: players got different maps when the host opened mission planning before hosting.
+  Rocks and cover stood in other places on each screen, and enemies could be inside a rock.
+- Changed: players on different MENACE versions can no longer play together. The connection
+  is refused and both players see a message naming both versions.
+- Fixed: after rejoining a battle, trees and rocks flattened by a vehicle no longer still
+  stand on the rejoining player's screen.
+- Fixed: a rock or other object destroyed in battle could stay standing on the other
+  player's screen.
+- Changed: players with different versions of this mod are refused too, with a message that
+  says who must update. To connect anyway, both players turn on **Allow different mod
+  versions** in the co-op panel (off by default). You can then get different maps.
+- Added: a red message on screen if the maps still differ.
 
 ## What's new in v5.4.0
 Requires MENACE v0.8.0. Everyone in the session must update.
@@ -96,8 +112,9 @@ cannot be installed together, and settings do not carry over from BepInEx.
 1. Both players need **MelonLoader** (the MENACE Modkit / Menace Mod Manager installs it).
 2. Put `MenaceCoop.dll` directly in the game's `Mods\` folder -- `Mods\MenaceCoop.dll`.
    Not in a subfolder: MelonLoader does not load a DLL one folder deep.
-3. Both players must run the **same MenaceCoop version** and the same content mods. The
-   mod compares both players' mod lists when you connect and tells you what differs.
+3. Both players must run the **same MenaceCoop version** and the same content mods. A
+   different MenaceCoop version is refused when you connect. The mod also compares
+   both players' mod lists and tells you what differs.
 4. Co-op does not skip the intro video. To skip it, install **MenaceIntroSkip 2.3.0 or
    newer** -- older versions stand down whenever co-op is installed, so with them the
    intro still plays.
