@@ -101,7 +101,7 @@ internal static class InstallHygiene
             Check(Plugin.ManualTurnEnd); Check(Plugin.SequentialPhases);
             Check(Plugin.AutoCombat); Check(Plugin.LockGameSpeed); Check(Plugin.StallRecoverySeconds);
             Check(Plugin.PinMissionRng); Check(Plugin.CheckTerrain); Check(Plugin.CheckEnemyRoster);
-            Check(Plugin.LiveStrategy); Check(Plugin.ShowPhaseBanner); Check(Plugin.ShowWarningBanner);
+            Check(Plugin.LiveStrategy); Check(Plugin.ShowPhaseBanner); Check(Plugin.TurnSound); Check(Plugin.ShowWarningBanner);
             Check(Plugin.ShowAlertBanner); Check(Plugin.SelfTestTrace); Check(Plugin.TraceDamage);
             Check(Plugin.SelfTestAutoPlay); Check(Plugin.SelfTestMaxRounds); Check(Plugin.SelfTestLoopMissions);
 

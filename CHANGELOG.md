@@ -10,6 +10,23 @@ Newest first. Dates are development dates.
 
 ---
 
+## Unreleased
+
+Everyone in the session must update.
+
+### Fixed
+
+- Planning: two players changing equipment could create extra copies of an item, also in the host's campaign. If both pick the last
+  one, the host decides; the other player gets a message and the squad keeps what it wore.
+- Planning: opening an equipment list on the host no longer sends every listed item to the partner's screen.
+- Items, vouchers and leaders the host receives reach the partner at once, also ones nobody owned before.
+- After squads are lost, the partner's objective counter now shows the host's number.
+- Partner: errors while the next mission loads after a battle.
+
+### Added
+
+- A sound when it becomes your turn. Switch it off in the co-op panel ("Sound when it is your turn") or with `TurnSound`.
+
 ## v5.4.2 - 2026-12-13 - MENACE v0.8.1
 
 Everyone in the session must update: players on different mod versions are refused.

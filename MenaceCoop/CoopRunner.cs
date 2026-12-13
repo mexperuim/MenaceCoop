@@ -126,7 +126,7 @@ public class CoopRunner : MonoBehaviour
         // console-only exception spiral that presents as a total freeze).
         Replication.TrackBoardActivity();
         try { Replication.EnforceTurnSettings(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] TurnSettings: {e.Message}"); }
-        try { TurnControl.Tick(); UpdatePhaseBanner(); UpdateHoldOverlay(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] TurnControl: {e.Message}"); }
+        try { TurnControl.Tick(); TurnSound.Tick(); UpdatePhaseBanner(); UpdateHoldOverlay(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] TurnControl: {e.Message}"); }
         try { Replication.CatchUpToHostRound(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] CatchUp: {e.Message}"); }
         try { Replication.GuardRoundRunaway(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] Runaway: {e.Message}"); }
         try { Replication.RelayAiTurnEnds(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] AiDone: {e.Message}"); }
@@ -958,6 +958,7 @@ public class CoopRunner : MonoBehaviour
             versionHeader.style.marginTop = new StyleLength(6f);
             _container.Add(versionHeader);
             _container.Add(MakeToggle(VersionGate.SettingLabel + ": ", Plugin.AllowDifferentModVersions));
+            _container.Add(MakeToggle("Sound when it is your turn: ", Plugin.TurnSound));
 
             // On-screen notifications. Some players find the orange banner
             // firing constantly during a battle distracting -- turning it off

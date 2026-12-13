@@ -1,8 +1,9 @@
 <# M1 + M2 on the lowest graphics, also beside the user's game (_Tools\Beside-User.ps1, Watch-YieldToMain.ps1).
    -Mode loop : missions in a row from coop_start, each left after round 2 (#107)
    -Mode evac : the evac mission of coop_mid played until every squad is lost (#106, #105)
+   -Mode loadout : both players change equipment at the same time, then one mission (LoadoutLab.cs)
    Logs: _runs\<mode>-<stamp>\. Closes only MenaceM1/M2. Exit 2 = closed by the yield tool: start it again. #>
-param([ValidateSet("loop", "evac")][string]$Mode = "loop", [int]$Missions = 3, [int]$Minutes = 10)
+param([ValidateSet("loop", "evac", "loadout")][string]$Mode = "loop", [int]$Missions = 3, [int]$Minutes = 10)
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\RigPaths.ps1"
 . "$GameDir\_Tools\RigGraphics\RigGraphics.ps1"
@@ -14,7 +15,8 @@ function Read-Log($r) { $fs = [IO.File]::Open("$r\MelonLoader\Latest.log", 'Open
 function Get-Saves { $h = [ordered]@{}; Get-ChildItem "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace\Saves" -File | ForEach-Object { $h[$_.Name] = (Get-FileHash $_.FullName).Hash }; $h }
 if ((Get-Mine).Count) { throw "M1 or M2 already runs" }
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running" }
-$save = if ($Mode -eq "loop") { "coop_start" } else { "coop_mid" }
+Remove-Item "$env:TEMP\coop_loadlab.txt" -ErrorAction SilentlyContinue
+$save = if ($Mode -ne "evac") { "coop_start" } else { "coop_mid" }
 Assert-CurrentSave "$repo\testsave\$save.save" $rigs[0]
 $settings = Get-SharedSettings; $saves = Get-Saves
 $out = "$repo\_runs\$Mode-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
@@ -37,6 +39,7 @@ try {
     $common = @(Get-RigGraphicsArgs low) + @("-coop_run", $run, "-coop_players", "2", "-coop_port", "7788", "-coop_password", "rig-test-password")
     $h = @("-coop_host", "-coop_name", "M1-host")
     if ($Mode -eq "loop") { $common += @("-coop_test", "none", "-coop_rounds", "2", "-coop_loop") }
+    elseif ($Mode -eq "loadout") { $common += @("-coop_test", "none", "-coop_rounds", "3", "-coop_loadouts") }
     else { $common += @("-coop_test", "perkfire", "-coop_rounds", "12"); $h += @("-coop_prepfirst", "-coop_biome", "forest") }
     Start-One $rigs[0] ($common + $h)
     if (-not (Wait-SaveGuard $rigs[0] $run)) { throw "host did not prove its save guard" }

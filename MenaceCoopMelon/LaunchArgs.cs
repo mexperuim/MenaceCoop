@@ -109,6 +109,11 @@ internal static class LaunchArgs
                     RigPhoto.On = true; Note("[DEVTOOLS] page photos");
 #endif
                     break;
+                case "-coop_loadouts":      // LoadoutLab: both players change equipment
+#if COOP_DEVTOOLS
+                    LoadoutLab.On = true; Note("[DEVTOOLS] loadout lab");
+#endif
+                    break;
                 case "-coop_maplab":
 #if COOP_DEVTOOLS
                     MapLab.Lab = true; Note("[DEVTOOLS] map lab");

@@ -816,9 +816,6 @@ internal static class StrategyMirror
     {
         if (CoopNet.Mode != CoopMode.Guest || !Active()) return false;
         if (Applying || SessionSync.RemoteLoadInProgress) return false;
-        // A player equipping its OWN squad may create the item copy the game
-        // makes for that pick; the host makes the matching one (EquipmentSync).
-        if (what == "item add" && EquipmentSync.InOwnLoadoutClick) return false;
         if (UnityEngine.Time.realtimeSinceStartup - _lastBlockLogAt > 3f)
         {
             _lastBlockLogAt = UnityEngine.Time.realtimeSinceStartup;
@@ -891,13 +888,14 @@ internal static class StrategyMirrorPatches
 
     [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.AddItem), typeof(BaseItemTemplate), typeof(bool), typeof(bool))]
     [HarmonyPrefix]
-    private static bool GateAddItem() => !StrategyMirror.BlockGuestMutation("item add");
+    private static bool GateAddItem(BaseItemTemplate _itemTemplate)
+        => EquipmentSync.MayAddLocally(_itemTemplate) || !StrategyMirror.BlockGuestMutation("item add");
 
     [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.AddItem), typeof(BaseItemTemplate), typeof(bool), typeof(bool))]
     [HarmonyPostfix]
     private static void MirrorAddItem(BaseItemTemplate _itemTemplate, BaseItem __result)
     {
-        if (!HostSending() || _itemTemplate == null || __result == null) return;
+        if (EquipmentSync.Probing > 0 || !HostSending() || _itemTemplate == null || __result == null) return;
         StrategyMirror.SendItem(0, _itemTemplate.name);
     }
 
@@ -911,13 +909,13 @@ internal static class StrategyMirrorPatches
 
     [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.RemoveItem), typeof(BaseItem))]
     [HarmonyPrefix]
-    private static bool GateRemoveItem() => !StrategyMirror.BlockGuestMutation("item remove");
+    private static bool GateRemoveItem() => EquipmentSync.Probing > 0 || !StrategyMirror.BlockGuestMutation("item remove");
 
     [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.RemoveItem), typeof(BaseItem))]
     [HarmonyPostfix]
     private static void MirrorRemoveItem(BaseItem _item, bool __result)
     {
-        if (!HostSending() || !__result || _item == null) return;
+        if (EquipmentSync.Probing > 0 || !HostSending() || !__result || _item == null) return;
         StrategyMirror.SendItem(1, TmplName(_item));
     }
 

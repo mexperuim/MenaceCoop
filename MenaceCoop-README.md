@@ -190,7 +190,8 @@ save automatically.
 
 ### Taking turns
 - One player acts at a time; when you have nothing left to move, your partner gets the
-  turn. A banner shows whose turn it is.
+  turn. A banner shows whose turn it is. A sound plays when it becomes yours
+  (switch it off in the co-op panel).
 - While the enemy is acting, nobody can give orders: the guest sees "Hold on -- the
   enemy is acting" until it finishes.
 - **PASS TURN TO PARTNER** hands over whenever you like.

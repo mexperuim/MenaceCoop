@@ -98,6 +98,7 @@ public class Plugin : MelonMod
     internal static MelonPreferences_Entry<bool> LockGameSpeed;
     internal static MelonPreferences_Entry<float> StallRecoverySeconds;
     internal static MelonPreferences_Entry<bool> ShowPhaseBanner;
+    internal static MelonPreferences_Entry<bool> TurnSound;
     internal static MelonPreferences_Entry<bool> ShowWarningBanner;
     internal static MelonPreferences_Entry<bool> ShowAlertBanner;
     internal static MelonPreferences_Entry<bool> CheckEnemyRoster;
@@ -211,6 +212,8 @@ public class Plugin : MelonMod
 
         ShowPhaseBanner = ui.CreateEntry("ShowPhaseBanner", true, "ShowPhaseBanner",
             "Show the green 'YOUR TURN / PLAYER N IS ACTING' banner at the top of the screen during battle.");
+        TurnSound = ui.CreateEntry("TurnSound", true, "TurnSound",
+            "Play a sound when it becomes your turn in battle. With the game in the background it is the Windows notification sound.");
         // OFF BY DEFAULT -- these two are DEBUGGING output, not gameplay UI.
         // Everything they say is still written to the log in full, and both can
         // be switched on from the DEBUGGING section of the co-op panel.
@@ -378,7 +381,7 @@ public class Plugin : MelonMod
     // Created at LATE init: Unity's first 'Start' has run by then, which is what
     // BepInEx's AddComponent<T>() waited for.
 #if COOP_DEVTOOLS
-    public override void OnUpdate() { SaveGuard.Check(); GameErrors.Tick(); RigQuiet.Tick(); RigShots.Tick(); MapLab.Tick(); MapCheck.Tick(); RigPhoto.Tick(); RigPhoto.SquadsTick(); }
+    public override void OnUpdate() { SaveGuard.Check(); GameErrors.Tick(); RigQuiet.Tick(); RigShots.Tick(); MapLab.Tick(); LoadoutLab.Tick(); MapCheck.Tick(); RigPhoto.Tick(); RigPhoto.SquadsTick(); }
     public override void OnLateUpdate() => RigPhoto.LateTick();
 #endif
 
