@@ -10,9 +10,9 @@ Newest first. Dates are development dates.
 
 ---
 
-## Unreleased
+## v5.5.0 - 2026-12-13 - MENACE v0.8.1
 
-Everyone in the session must update.
+Everyone in the session must update: players on different mod versions are refused.
 
 ### Fixed
 
@@ -22,7 +22,11 @@ Everyone in the session must update.
 - Items, vouchers and leaders the host receives reach the partner at once, also ones nobody owned before.
 - The partner no longer sees promotion points and O.C.I. components counted twice when the host is paid.
 - After squads are lost, the partner's objective counter now shows the host's number.
-- Partner: errors while the next mission loads after a battle.
+
+### Changed
+
+- Partner: the last battle's units are now stopped before the next mission loads, because they could cause errors there. This should
+  make the game's error window rarer; it may still open.
 
 ### Added
 

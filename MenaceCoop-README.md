@@ -1,9 +1,18 @@
-﻿# MenaceCoop v5.4.2 (MelonLoader)
+﻿# MenaceCoop v5.5.0 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.5.0
+Tested on MENACE v0.8.1. **Everyone in the session must update:** players on different mod versions are refused.
+- Fixed: items could be duplicated when two players changed equipment during mission planning. If both pick the last one, the host's game decides; the other player gets a message.
+- Fixed: both players now see the same equipment. New items, vouchers and leaders reach the joining player at once.
+- Fixed: the joining player saw promotion points and O.C.I. components counted twice.
+- Fixed: after squads were lost, the joining player's evacuation counter could be wrong. It now shows the host's number.
+- Improved: loading the next mission after a battle should give the joining player fewer errors. The game's error window can still open: close it and play on.
+- Added: a sound when it becomes your turn. Switch it off with **Sound when it is your turn** in the co-op panel.
 
 ## What's new in v5.4.2
 Tested on MENACE v0.8.1. Everyone in the session must update.
