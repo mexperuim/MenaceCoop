@@ -42,7 +42,7 @@ internal static class ObjectiveProgressSync
     {
         var tm = TacticalManager.Get();
         if (tm == null || _battle == tm.Pointer) return;
-        _battle = tm.Pointer; _sent.Clear(); _hostHud.Clear(); _hostProg.Clear(); _loggedDiff.Clear();
+        _battle = tm.Pointer; _sent.Clear(); _hostHud.Clear(); _hostProg.Clear(); _loggedDiff.Clear(); _unread.Clear();
     }
 
     // Host: called every frame from CoopRunner; polls every 2 s.
@@ -68,8 +68,14 @@ internal static class ObjectiveProgressSync
                 if (o == null) continue;
                 string hud = "", prog = "";
                 try { hud = o.GetTranslatedHUDText() ?? ""; } catch { }
-                try { prog = o.GetProgressAsString() ?? ""; } catch { }
-                string payload = hud + "|~|" + prog;   // plain separator: control chars in the JSON payload are a risk
+                // A read that failed is not an empty counter: send the text alone, and the guest keeps its own count.
+                try { prog = o.GetProgressAsString() ?? ""; }
+                catch (Exception e)
+                {
+                    if (_unread.Add(i)) Plugin.Logger.LogWarning($"[OBJ] #{i} counter could not be read: {e.GetType().Name}: {e.Message}");
+                    prog = null;
+                }
+                string payload = prog == null ? hud : hud + "|~|" + prog;   // plain separator: control chars in the JSON payload are a risk
                 if (_sent.TryGetValue(i, out var last) && last == payload) continue;
                 _sent[i] = payload;
                 CoopNet.Send(new CoopMsg { T = "objprog", Prm = i, Data = payload });
@@ -82,6 +88,7 @@ internal static class ObjectiveProgressSync
         }
     }
     private static bool _failLogged;
+    private static readonly HashSet<int> _unread = new();
 
     internal static void HandleRemote(CoopMsg m)
     {
@@ -98,7 +105,7 @@ internal static class ObjectiveProgressSync
             string data = m.Data ?? "";
             int sep = data.IndexOf("|~|");
             string hud = sep < 0 ? data : data.Substring(0, sep);
-            string prog = sep < 0 ? "" : data.Substring(sep + 3);
+            string prog = sep < 0 ? null : data.Substring(sep + 3);
             _hostHud[m.Prm] = hud;
             _hostProg[m.Prm] = prog;
             // Let the objective UI redraw from the text it will now read.
@@ -110,13 +117,13 @@ internal static class ObjectiveProgressSync
         catch (Exception e) { Plugin.Logger.LogWarning($"[OBJ] progress apply failed: {e.Message}"); }
     }
 
-    internal static bool TryHostHud(Objective o, out string hud) => TryHost(_hostHud, o, out hud, out _);
+    internal static bool TryHostHud(Objective o, out string hud) => TryHost(_hostHud, o, out hud, out _) && hud.Length > 0;
 
     internal static bool TryHostProgress(Objective o, string own, out string prog)
     {
         if (!TryHost(_hostProg, o, out prog, out int i)) return false;
         string diff = $"{prog} (own count {own})";
-        if (prog != own && (!_loggedDiff.TryGetValue(i, out var last) || last != diff))
+        if (prog != (own ?? "") && (!_loggedDiff.TryGetValue(i, out var last) || last != diff))
         {
             _loggedDiff[i] = diff;
             Plugin.Logger.LogInfo($"[OBJ] #{i} counter shown as the host's: {diff}");
@@ -139,7 +146,7 @@ internal static class ObjectiveProgressSync
             {
                 if (mgr.Get(i)?.Pointer != o.Pointer) continue;
                 index = i;
-                return from.TryGetValue(i, out text) && !string.IsNullOrEmpty(text);
+                return from.TryGetValue(i, out text) && text != null;   // an empty counter is an answer too: the host shows none
             }
         }
         catch { }

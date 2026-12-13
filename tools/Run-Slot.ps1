@@ -1,0 +1,69 @@
+<# M1 + M2 on the lowest graphics, also beside the user's game (_Tools\Beside-User.ps1, Watch-YieldToMain.ps1).
+   -Mode loop : missions in a row from coop_start, each left after round 2 (#107)
+   -Mode evac : the evac mission of coop_mid played until every squad is lost (#106, #105)
+   Logs: _runs\<mode>-<stamp>\. Closes only MenaceM1/M2. Exit 2 = closed by the yield tool: start it again. #>
+param([ValidateSet("loop", "evac")][string]$Mode = "loop", [int]$Missions = 3, [int]$Minutes = 10)
+$ErrorActionPreference = "Stop"
+. "$PSScriptRoot\RigPaths.ps1"
+. "$GameDir\_Tools\RigGraphics\RigGraphics.ps1"
+. "$GameDir\_Tools\Beside-User.ps1"
+$rigs = @((Get-RigPath 1), (Get-RigPath 2))
+$repo = Split-Path $PSScriptRoot -Parent
+function Get-Mine { @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -in "$($rigs[0])\Menace.exe", "$($rigs[1])\Menace.exe" }) }
+function Read-Log($r) { $fs = [IO.File]::Open("$r\MelonLoader\Latest.log", 'Open', 'Read', 'ReadWrite,Delete'); try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() } }
+function Get-Saves { $h = [ordered]@{}; Get-ChildItem "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace\Saves" -File | ForEach-Object { $h[$_.Name] = (Get-FileHash $_.FullName).Hash }; $h }
+if ((Get-Mine).Count) { throw "M1 or M2 already runs" }
+if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running" }
+$save = if ($Mode -eq "loop") { "coop_start" } else { "coop_mid" }
+Assert-CurrentSave "$repo\testsave\$save.save" $rigs[0]
+$settings = Get-SharedSettings; $saves = Get-Saves
+$out = "$repo\_runs\$Mode-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
+$yield = "$out\yield.log"; $why = "time is up"; $code = 0
+function Start-One($rig, [string[]]$a) {
+    Wait-BesideUser $rig low
+    $console = Join-Path (Get-ItemProperty HKCU:\Software\Valve\Steam).SteamPath "logs\console_log.txt"
+    $offset = (Get-Item $console).Length
+    Start-RigGame $rig $a
+    $p = Get-Process Menace | Where-Object { $_.Path -eq "$rig\Menace.exe" } | Select-Object -First 1
+    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$GameDir\_Tools\Watch-YieldToMain.ps1`"", '-RigPid', $p.Id, '-StartOffset', $offset, '-Log', "`"$yield`""
+}
+try {
+    foreach ($r in $rigs) {
+        Install-RigGraphics $r low
+        Copy-Item "$repo\testsave\$save.save" "$r\UserData\coop_test.save" -Force
+        Clear-RigSaves $r; Clear-RigLog $r
+    }
+    $run = New-RunId
+    $common = @(Get-RigGraphicsArgs low) + @("-coop_run", $run, "-coop_players", "2", "-coop_port", "7788", "-coop_password", "rig-test-password")
+    $h = @("-coop_host", "-coop_name", "M1-host")
+    if ($Mode -eq "loop") { $common += @("-coop_test", "none", "-coop_rounds", "2", "-coop_loop") }
+    else { $common += @("-coop_test", "perkfire", "-coop_rounds", "12"); $h += @("-coop_prepfirst", "-coop_biome", "forest") }
+    Start-One $rigs[0] ($common + $h)
+    if (-not (Wait-SaveGuard $rigs[0] $run)) { throw "host did not prove its save guard" }
+    Start-One $rigs[1] ($common + @("-coop_guest", "127.0.0.1", "-coop_name", "M2-guest"))
+    if (-not (Wait-SaveGuard $rigs[1] $run)) { throw "guest did not prove its save guard" }
+    $until = (Get-Date).AddMinutes($Minutes)
+    while ((Get-Date) -lt $until) {
+        Start-Sleep 5
+        if ((Get-Mine).Count -lt 2) { $why = "a game exited"; break }
+        $t = Read-Log $rigs[0]; $g = Read-Log $rigs[1]
+        if ($Mode -eq "loop" -and [regex]::Matches($g, 'Old battle removed').Count -ge $Missions) { $why = "$Missions battles left"; Start-Sleep 20; break }
+        if ($Mode -eq "evac" -and $t -match 'screen -> MissionResult') { $why = "result screen"; Start-Sleep 15; break }
+        if ($t -match 'UIAUTO\] STOPPING') { $why = "autopilot stopped"; break }
+    }
+} catch { $why = "ERROR: $($_.Exception.Message)"; $code = 1 }
+finally {
+    Get-Mine | Stop-Process -Force; Start-Sleep 3
+    foreach ($i in 0, 1) {
+        $log = "$($rigs[$i])\MelonLoader\Latest.log"
+        if (Test-Path $log) { Copy-Item $log "$out\m$($i+1).log"; "M$($i+1) graphics: '$(Test-RigGraphicsLog $log low)'" }
+        Install-RigGraphics $rigs[$i] off
+    }
+    $d = Compare-SharedSettings $settings (Get-SharedSettings); if (@($d.Bad).Count) { "SHARED SETTINGS CHANGED:"; $d.Bad }
+    $after = Get-Saves
+    $c = @(@($saves.Keys) + @($after.Keys) | Sort-Object -Unique | Where-Object { $saves[$_] -ne $after[$_] })
+    if ($c.Count) { "SHARED SAVES CHANGED: $($c -join ', ')" } else { "shared saves unchanged: $($saves.Count)" }
+    if ((Test-Path $yield) -and (Select-String $yield -Pattern "rig pid \d+ closed" -Quiet)) { Get-Content $yield | Select-Object -Last 4; $code = 2 }
+}
+"$Mode ended: $why"; "logs: $out"
+exit $code
