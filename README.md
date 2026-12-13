@@ -5,6 +5,10 @@
 Co-op for 2 to 4 players in MENACE (Overhype Studios), as a MelonLoader mod. One player hosts, the others join; the
 squads are split between the players and you fight each mission together.
 
+![The same battle on two screens: one player acts, the other watches and waits for their turn](https://raw.githubusercontent.com/mexperuim/MenacePageImages/main/coop/two-screens-one-battle.jpg)
+
+*The same moment on both players' screens: Sam acts, the other player watches until it is their turn.*
+
 - **Players:** download the mod from the Nexus Mods page or this repo's
   [Releases](../../releases). Install and connection instructions are in
   [MenaceCoop-README.md](MenaceCoop-README.md) (shipped in the zip as `README.txt`).
