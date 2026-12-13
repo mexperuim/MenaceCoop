@@ -232,10 +232,15 @@ internal static class DesyncDetector
             if (els != null)
                 for (int i = 0; i < els.Count; i++)
                 {
-                    try { els[i]?.TeleportTo(dest, -1, MovementAction.Teleport, null); tp++; }
+                    // #111: the mask must be 0 = "take the tile's own cover", as every
+                    // engine caller passes. Any other value is used as an array index:
+                    // -1 threw inside GetPositionOffset for every soldier, and the engine
+                    // then stood the whole squad on the bare tile centre.
+                    try { els[i]?.TeleportTo(dest, 0, MovementAction.Teleport, null); tp++; }
                     catch { tpFail++; }
                 }
             how += $" teleported {tp} element(s){(tpFail > 0 ? $", {tpFail} threw" : "")}";
+            how += SquadSpread(els);
             var onDest = Replication.ActorOn(dest);
             var onOld = old == null ? null : Replication.ActorOn(old);
             bool holds = onDest != null && onDest.Pointer == a.Pointer;
@@ -246,6 +251,22 @@ internal static class DesyncDetector
             return holds && agrees;
         }
         catch (Exception e) { how += $" THREW {e.GetType().Name}: {e.Message.Split('\n')[0]}"; return false; }
+    }
+
+    // Smallest distance between two soldiers of a squad: 0 = standing inside each other (#111).
+    private static string SquadSpread(Il2CppSystem.Collections.Generic.List<Element> els)
+    {
+        try
+        {
+            if (els == null || els.Count < 2) return "";
+            float min = float.MaxValue;
+            for (int i = 0; i < els.Count; i++)
+                for (int j = i + 1; j < els.Count; j++)
+                    if (els[i] != null && els[j] != null)
+                        min = Math.Min(min, UnityEngine.Vector3.Distance(els[i].transform.position, els[j].transform.position));
+            return min == float.MaxValue ? "" : $" closest={min.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}";
+        }
+        catch { return ""; }
     }
 
     internal static string TemplateNameOf(Actor a)

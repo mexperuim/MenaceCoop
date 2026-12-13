@@ -81,11 +81,11 @@ $Catalog = [ordered]@{
                    Host = @('scenario destroyobj: objective #\d+ is [1-9]\d*/0 Completed'); Guest = @('asking the host to destroy', 'scenario destroyobj: objective #\d+ is [1-9]\d*/0 Completed') }
     # The original #71 report: trucks drove and unloaded before the join, and the fight goes on after it.
     alonetrucks = @{ Scenario = "trucks"; Rounds = 8; Save = "coop_start"; Note = "a player joins after enemy trucks have driven and unloaded; every crew is the same unit on both"
-                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = "(?s)(?:Journaled unload: 'enemy\..*?){5}"; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
+                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = "(?s)(?:Journaled unload: 'enemy\..*?){5}"; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Could not determine target pos')
                    Host = @('Hosting alone: \d+ unit', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", '\[TRACE:G\] r=6') }
     # The joiner's enemy crews are first put in the wrong buildings; the restore must move them (#71).
     wrongbuilding = @{ Scenario = "wrongbuilding"; Rounds = 12; Save = "coop_mid"; Note = "a joiner whose enemy crews sit in the wrong buildings gets the host's"
-                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Host battle started with nobody connected'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
+                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Host battle started with nobody connected'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Could not determine target pos')
                    Host = @('Hosting alone: \d+ unit'); Guest = @("(?s)aboard something else on the host [^\n]*taken out.*boarding 'structure at [^\n]*accepted", "Guest caught up with the host's battle") }
     # Every squad of one player runs away: the turn must end by itself, no hourglass (#81).
     allrout = @{ Scenario = "allrout"; Rounds = 6; Save = "coop_mid"; Note = "all squads of the host (round 2), then of the guest (round 4) flee: the battle goes on"

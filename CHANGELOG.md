@@ -10,6 +10,16 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.5.3 - 2026-12-13 - MENACE v0.8.1
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+
+- Joining a running battle: enemy squads that had to be put on their tile directly logged a position error per soldier, which could
+  open the game's error window, and stood on one spot, inside each other. The mod passed -1 as cover mask to `Element.TeleportTo`;
+  the engine uses that as an array index. It now passes 0 (the tile's own cover), as the engine does.
+
 ## v5.5.2 - 2026-12-13 - MENACE v0.8.1
 
 Everyone in the session must update: players on different mod versions are refused.
