@@ -42,15 +42,149 @@ function Clear-RigLog([string]$rig) {
     }
 }
 
-# Starts a rig's game. Its windows stay behind everything and the keyboard goes back
-# to whoever is at the PC (user rule). Every rig start goes through here.
+# ---- the user's game goes first (_Rules\RIGS.md) ----
+# A checkout without the shared _Tools can still build; Start-RigGame refuses there.
+$RigTools = Join-Path $GameDir "_Tools"
+$HaveRigTools = Test-Path -LiteralPath (Join-Path $RigTools "Beside-User.ps1")
+if ($HaveRigTools) { . (Join-Path $RigTools "Beside-User.ps1"); . (Join-Path $RigTools "RigGraphics\RigGraphics.ps1") }
+$YieldLog = Join-Path $RepoRoot "_runs\yield-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')-$PID.log"
+$SteamConsole = Join-Path (Get-ItemProperty HKCU:\Software\Valve\Steam -ErrorAction SilentlyContinue).SteamPath "logs\console_log.txt"
+if ($env:MENACE_STEAM_CONSOLE) { $SteamConsole = $env:MENACE_STEAM_CONSOLE }   # tools\Test-Yield.ps1 only: a stand-in
+$SteamConsoleFrom = if (Test-Path -LiteralPath $SteamConsole) { (Get-Item -LiteralPath $SteamConsole).Length } else { 0 }
+
+$YieldWhy = ""; $GuestWaitMinutes = 5
+
+# Why this launcher must stop, or "": the user pressed Play since it began, a watcher closed a rig, or
+# the user opened another game before all our rigs were up.
+function Get-Yield {
+    if ($YieldWhy) { return $YieldWhy }
+    if (Test-Path -LiteralPath $SteamConsole) {
+        $fs = [IO.File]::Open($SteamConsole, 'Open', 'Read', 'ReadWrite,Delete')
+        try {
+            if ($fs.Length -ge $SteamConsoleFrom) { [void]$fs.Seek($SteamConsoleFrom, 'Begin') }   # shorter = Steam began a new log
+            $text = (New-Object IO.StreamReader($fs)).ReadToEnd()
+        } finally { $fs.Dispose() }
+        if ($text -match 'GameAction \[AppID 2432860, [^\]]*\] : LaunchApp') { return "the user pressed Play" }
+    }
+    if (-not (Test-Path -LiteralPath $YieldLog)) { return "" }
+    $closed = Select-String -LiteralPath $YieldLog -Pattern "rig pid \d+ closed.*" | Select-Object -First 1
+    if ($closed) { return $closed.Matches[0].Value }
+    return ""
+}
+function Assert-NotYielded { $y = Get-Yield; if ($y) { throw "YIELDED: $y" } }
+
+# Why no rig may start now, or "". Beside a game the user has open a rig may start, but only on the hidden desktop
+# (hard rule, 2026-12-13): Beside-User.ps1's own Start-Process sends it there, unless rigs-visible.flag is set.
+function Get-UserReason {
+    $p = @(Get-UserPlaying)
+    $hidden = (Get-Command Start-RigHidden -ErrorAction SilentlyContinue) -and (Get-Command Start-Process).CommandType -eq "Function"
+    if ($p.Count -and (-not $hidden -or (Test-Path -LiteralPath (Join-Path $RigTools "rigs-visible.flag")))) { return "the user is playing $($p -join ', ')" }
+    if (Test-Path -LiteralPath (Join-Path $RigTools "rigs-hold.flag")) { return "rigs-hold.flag is set" }
+    return ""
+}
+
+# Proof that a rig we just started leaves the user's keyboard alone. Keep-RigBack writes its count only when the rig
+# closes, so look for ourselves while the window appears. Took it = our rigs close and the battery stops.
+Add-Type 'using System;using System.Runtime.InteropServices;public static class CoopFront{[DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);public static uint Pid(){uint p;GetWindowThreadProcessId(GetForegroundWindow(),out p);return p;}}'
+function Assert-KeyboardFree([int]$RigPid, [int]$Seconds = 25) {
+    if (-not @(Get-UserPlaying).Count) { return }
+    $until = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $until) {
+        if ([CoopFront]::Pid() -eq $RigPid) { Stop-OurRigs; throw "KEYBOARD TAKEN by rig pid $RigPid while the user plays: our rigs are closed" }
+        Start-Sleep -Milliseconds 25
+    }
+    Write-Host "  keyboard stayed with the user for $Seconds s"
+}
+
+# Call it BEFORE a run takes its "before" picture of the shared files or sets a deadline. Waits until ALL rigs of a
+# test have a place, so the host never sits there without its guest: four games in all (three while the user plays),
+# and memory for all of them (Wait-BesideUser's limit for the first, 4 GB for each next one).
+# None of our rigs runs yet, so a Play click here only means: wait. Start-RigGame still checks every single start.
+function Wait-RigPlaces([int]$Need = 2, [int]$Minutes = 60) {
+    if ((Get-RigPath 1).StartsWith([IO.Path]::GetTempPath())) { return }   # tools\Test-Yield.ps1's stand-ins need no room
+    if (-not $HaveRigTools) { throw "NOT STARTED: $RigTools is missing" }
+    Assert-NotYielded      # a click during the test before this one still stops the battery
+    $until = (Get-Date).AddMinutes($Minutes); $said = ""
+    while ($true) {
+        $pause = 5
+        $why = Get-Yield
+        if ($why -eq "the user pressed Play") {
+            $script:SteamConsoleFrom = (Get-Item -LiteralPath $SteamConsole).Length; $pause = 60   # their game needs a moment to appear
+        }
+        elseif ($why) { throw "YIELDED: $why" }
+        else { $why = Get-UserReason }
+        if ($why) { $until = (Get-Date).AddMinutes($Minutes) }
+        else {
+            $playing = @(Get-UserPlaying).Count -gt 0      # the same limits as Wait-BesideUser, for all our rigs at once
+            $others = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -notmatch '\\common\\MenaceM[1-4]\\Menace\.exe$' })
+            $want = $(if ($playing) { 9216 } else { 7168 }) + 4096 * ($Need - 1); $free = Get-GpuFree
+            if ($others.Count + $Need -gt $(if ($playing) { 3 } else { 4 })) { $why = "no $Need places, running: " + (($others | ForEach-Object { if ($_.Path) { Split-Path (Split-Path $_.Path) -Leaf } else { "Menace" } }) -join ', ') }
+            elseif ($free -lt $want) { $why = "$free of $want MB graphics memory free" }
+            else { return }
+            if ((Get-Date) -gt $until) { throw "NOT STARTED: after $Minutes minutes, $why" }
+        }
+        $kind = $why -replace '\d+', '#'
+        if ($kind -ne $said) { $said = $kind; Write-Host "$(Get-Date -Format HH:mm:ss) waiting: $why" }
+        Start-Sleep -Seconds $pause
+    }
+}
+
+function Stop-OurRigs { Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' } | Stop-Process -Force }
+
+# Every rig start goes through here: it waits for a place beside the user's game, runs on the lowest
+# graphics unless the arguments say -riggraphics high, keeps the windows in the background, and
+# starts the watcher that closes this rig when the user presses Play.
 function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
-    $splat = @{}
-    if ($GameArgs.Count -gt 0) { $splat.ArgumentList = $GameArgs }   # Start-Process refuses an empty list
-    $p = Start-Process (Join-Path $rig "Menace.exe") -WorkingDirectory $rig -PassThru @splat
-    $tool = Join-Path $GameDir "_Tools\Keep-RigBack.ps1"
-    if (-not (Test-Path -LiteralPath $tool)) { Write-Host "No $tool -- $(Split-Path $rig -Leaf) may come to the front." -ForegroundColor Yellow; return }
-    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tool`"", '-RigPid', $p.Id
+    if (-not $HaveRigTools) { throw "NOT STARTED: $RigTools is missing, so nothing would close this rig when the user presses Play" }
+    if ($GameArgs -notcontains "-riggraphics") {
+        Install-RigGraphics $rig low
+        # Its helper makes the window; with -screen-* the rig would write the size into the shared registry.
+        $rest = for ($i = 0; $i -lt $GameArgs.Count; $i++) { if ($GameArgs[$i] -like "-screen-*") { $i++ } else { $GameArgs[$i] } }
+        $GameArgs = @(Get-RigGraphicsArgs low) + @($rest | Where-Object { $_ })
+    }
+    $mode = $GameArgs[[array]::IndexOf($GameArgs, "-riggraphics") + 1]
+    # With a rig of ours already in the battle, a long wait would only spoil the run.
+    $ours = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' }).Count
+    # The user opened a game between our host and its guest: no start, and no host idling for hours beside their game.
+    if ($ours) {
+        $until = (Get-Date).AddMinutes($GuestWaitMinutes); $said = $false
+        while ($why = Get-UserReason) {
+            Assert-NotYielded
+            if ((Get-Date) -gt $until) {
+                Stop-OurRigs
+                $script:YieldWhy = "$why, $(Split-Path $rig -Leaf) could not start in $GuestWaitMinutes minutes; our rigs are closed"
+                throw "YIELDED: $script:YieldWhy"
+            }
+            if (-not $said) { $said = $true; Write-Host "$(Get-Date -Format HH:mm:ss) $(Split-Path $rig -Leaf) waits: $why" }
+            Start-Sleep -Seconds 5
+        }
+    }
+    # tools\Test-Yield.ps1 starts small stand-ins from the temp folder: they need no room.
+    if (-not $rig.StartsWith([IO.Path]::GetTempPath())) {
+        try { Wait-BesideUser $rig $mode -Minutes $(if ($ours) { $GuestWaitMinutes } else { 60 }) }
+        catch {
+            if (-not $ours) { throw }
+            Stop-OurRigs      # no room for the guest is not a test result
+            $script:YieldWhy = "$($_.Exception.Message), $(Split-Path $rig -Leaf) could not start; our rigs are closed"
+            throw "YIELDED: $script:YieldWhy"
+        }
+    }
+    Assert-NotYielded
+    $offset = if (Test-Path -LiteralPath $SteamConsole) { (Get-Item -LiteralPath $SteamConsole).Length } else { 0 }
+    $p = Start-Process (Join-Path $rig "Menace.exe") -WorkingDirectory $rig -PassThru -ArgumentList $GameArgs
+    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $GameDir '_Tools\Watch-YieldToMain.ps1')`"", '-RigPid', $p.Id, '-ConsoleLog', "`"$SteamConsole`"", '-StartOffset', $offset, '-Log', "`"$YieldLog`""
+    # No watcher, no rig: the user's Play click would stay blocked.
+    $until = (Get-Date).AddSeconds(30)
+    while (-not ((Test-Path -LiteralPath $YieldLog) -and (Select-String -LiteralPath $YieldLog -SimpleMatch "(pid $($p.Id)) runs" -Quiet))) {
+        if ((Get-Date) -gt $until) {
+            Stop-OurRigs
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "NO WATCHER for $rig after 30 s: our rigs are closed"
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Host "  $(Split-Path $rig -Leaf) started (pid $($p.Id)), its watcher runs"
+    Assert-KeyboardFree $p.Id
 }
 
 # True once this start of the rig has proven its saves go to its own folder. Callers
@@ -62,6 +196,7 @@ function Wait-SaveGuard([string]$rig, [string]$run, [int]$Minutes = 4) {
     $until = (Get-Date).AddMinutes($Minutes)
     while ((Get-Date) -lt $until) {
         Start-Sleep -Seconds 1
+        Assert-NotYielded
         if (Test-Path -LiteralPath $log) {
             $fs = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite,Delete')
             try { $text = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }

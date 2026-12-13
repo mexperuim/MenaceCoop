@@ -118,11 +118,11 @@ if (Test-Path $entry) {
 }
 Write-Host "=== MenaceCoop v$modVer (MelonLoader) ===" -ForegroundColor Cyan
 
-# Only THIS rig (MenaceM1-M4) and the user's own installs (Menace, Menace2) block
-# a launch. Other installs (e.g. MenaceMC1) are other sessions' rigs: warn, never
+# Only THIS rig (MenaceM1-M4) blocks a launch; Start-RigGame waits beside the user's
+# own game and nothing here may ever close that one. Other installs (e.g. MenaceMC1) are other sessions' rigs: warn, never
 # close them -- -Force below only ever stops the blocking set (user, 2026-10-30).
 $procs = @(Get-Process Menace -ErrorAction SilentlyContinue)
-$running = @($procs | Where-Object { $_.Path -match '\\(MenaceM[1-4]|Menace|Menace2)\\Menace\.exe$' })
+$running = @($procs | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' })
 $others = @($procs | Where-Object { $running -notcontains $_ })
 foreach ($o in $others) { Write-Host "Note: another rig is running ($($o.Path)) -- left alone; it shares the Saves folder." -ForegroundColor DarkYellow }
 if ($running.Count -gt 0) {
@@ -142,6 +142,9 @@ if (-not (Get-Process steam -ErrorAction SilentlyContinue)) {
     Write-Host "Steam is not running. Start Steam first or NO mods will load at all." -ForegroundColor Red
     exit 1
 }
+
+# Waits until the user has no game open and all rigs of this run have a place.
+Wait-RigPlaces $(if ($HostOnly) { 1 } else { $all.Count })
 
 # Put the pinned test save in every rig's OWN UserData, so each run starts from the
 # same campaign. Never in the Saves folder: every MENACE on the PC shares that one.

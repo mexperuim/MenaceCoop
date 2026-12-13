@@ -109,8 +109,111 @@ internal static class SpawnScenarios
         }
     }
 
+    // "destroyobj" (#76): from round 2 the guest reports one objective target after the
+    // other as "your shot brought this down in my battle" (sdiereq), the path on which
+    // the host's kill was not counted. Both machines log every change of the count and
+    // of the objective's state, so the run shows N of N and Completed, or not.
+    private static float _nextTarget;
+    private static readonly Dictionary<int, string> _objSeen = new();
+    private static readonly HashSet<IntPtr> _asked = new();
+    internal static void DestroyObjectives(TacticalManager tm)
+    {
+        float now = Time.realtimeSinceStartup;
+        if (now < _nextTarget) return;
+        _nextTarget = now + 1f;
+        try
+        {
+            if (tm.GetRound() < 2 || Replication.SyncPauseActive) return;
+            var mgr = tm.GetMission()?.Objectives;
+            int count = mgr == null ? 0 : mgr.GetCount(new Il2CppSystem.Nullable<Menace.Tactical.Objectives.ObjectiveState>());
+            bool asked = CoopNet.Mode == CoopMode.Host;   // the host only watches
+            for (int i = 0; i < count; i++)
+            {
+                var ds = mgr.Get(i)?.TryCast<Menace.Tactical.Objectives.DestroyStructure>();
+                var targets = ds?.m_Targets;
+                if (targets == null) continue;
+                string line = $"{ds.m_TargetsDestroyed}/{targets.Count} {ds.GetState()}";
+                if (!_objSeen.TryGetValue(i, out var was) || was != line)
+                {
+                    _objSeen[i] = line;
+                    Plugin.Logger.LogInfo($"[DEBUG] scenario destroyobj: objective #{i} is {line}");
+                }
+                for (int t = 0; t < targets.Count && !asked; t++)
+                {
+                    var s = targets[t]?.TryCast<Structure>();
+                    if (s == null || !s.IsAlive() || !_asked.Add(s.Pointer)) continue;
+                    asked = true;
+                    Plugin.Logger.LogInfo($"[DEBUG] scenario destroyobj: asking the host to destroy '{StructureSync.Name(s)}' of objective #{i}");
+                    StructureSync.RequestDie(s);
+                }
+            }
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario destroyobj: {e.GetType().Name}: {e.Message}"); }
+    }
+
 #if COOP_DEVTOOLS
     internal static IEnumerable<Actor> PhotoSquads(TacticalManager tm) => PlayerUnits(tm, null, false);
+
+    // "wrongbuilding" (#71): just before a joiner's board is restored, put the crews the
+    // HOST has in a building into another one, far away. coop_mid has exactly four
+    // buildings for its four crews (2026-12-13), so they swap places.
+    // The restore must log "aboard something else" and the final check pass.
+    internal static void WrongBuildings(string snapshot)
+    {
+        if (!DebugSync.Has("wrongbuilding") || !_done.Add("wrongbuilding")) return;
+        var tm = TacticalManager.Get();
+        var list = tm?.m_Structures;
+        if (list == null) return;
+        var crews = DesyncDetector.InBuildingsOnHost(tm, snapshot);
+        var used = new HashSet<IntPtr>();
+        int put = 0;
+        foreach (var (a, x, y) in crews)
+        {
+            try
+            {
+                if (a.IsDying() || ContainerSync.IsContained(a)) continue;
+                var own = tm.GetMap()?.GetTile(x, y)?.GetEntity();
+                var far = new List<(int d, Structure s)>();
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var s = list[i];
+                    var q = s != null && s.IsAlive() && !used.Contains(s.Pointer) && (own == null || own.Pointer != s.Pointer) && s.IsContainerForEntities()
+                            && !s.IsContainingAnotherEntity() && a.IsContainableWithin(s) ? s.GetTile()?.GetTilePos() : null;
+                    if (q != null) far.Add((Math.Abs(q.Value.x - x) + Math.Abs(q.Value.y - y), s));
+                }
+                far.Sort((l, r) => r.d.CompareTo(l.d));
+                for (int i = 0; i < far.Count && i < 12; i++)
+                {
+                    if (!ContainerSync.EnterTileLikeEngine(a, far[i].s.GetTile(), "a wrong building")) continue;
+                    used.Add(far[i].s.Pointer);
+                    put++;
+                    break;
+                }
+            }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario wrongbuilding: {e.GetType().Name}"); }
+        }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario wrongbuilding: {put} of the host's {crews.Count} garrison(s) sent into wrong buildings before the restore");
+    }
+
+    // "crush" (#102): the host, still alone, loses ground features the way a vehicle
+    // flattens them (EnvironmentFeatureInstance.RemoveFromTile), before anyone joins.
+    internal static void CrushFeatures(TacticalManager tm)
+    {
+        if (CoopNet.Mode != CoopMode.Host || tm.GetRound() < 2 || !_done.Add("crush")) return;
+        var map = tm.GetMap();
+        int gone = 0;
+        for (int x = 0; x < 512 && gone < 5 && map?.GetTile(x, 0) != null; x++)
+            for (int y = 0; y < 512 && gone < 5 && map.GetTile(x, y) != null; y++)
+                try
+                {
+                    var f = map.GetTile(x, y)?.GetEnvironmentFeature();
+                    if (f?.Template == null || !f.Template.IsDestroyedByVehicle) continue;
+                    f.RemoveFromTile();
+                    gone++;
+                }
+                catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario crush: {e.GetType().Name}"); }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario crush: {gone} ground feature(s) flattened in round {tm.GetRound()}");
+    }
 #endif
     private static Actor First(IEnumerable<Actor> e) { foreach (var a in e) return a; return null; }
 

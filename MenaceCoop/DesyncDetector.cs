@@ -459,12 +459,13 @@ internal static class DesyncDetector
         // machines (round <= 1, plus a stable unit count held for two seconds) --
         // it is what the roster comparison already relies on. Use it, with a
         // round-2 fallback so a missed window cannot strand the flag forever.
+        bool scanGarrisons = false;
         if (!_initialPassDone)
         {
             bool settled = false;
             try { settled = BattleRoster.BoardSettled(tm); } catch { }
             if (!settled) { try { settled = tm.GetRound() > 1; } catch { } }
-            if (settled && actors.Length > 0) { _initialPassDone = true; ScanGarrisonsOnce(tm); }
+            if (settled && actors.Length > 0) { _initialPassDone = true; scanGarrisons = true; }
         }
         for (int i = 0; i < actors.Length; i++)
         {
@@ -531,6 +532,31 @@ internal static class DesyncDetector
           }
           catch (Exception e) { Plugin.Logger.LogWarning($"[SYNC] id assignment skipped one actor: {e.Message}"); }
         }
+        // LAST, so it only finds units the sweep above cannot reach. Run first, it gave
+        // crews in trucks a tile id on one machine and the sweep a slot id on the other.
+        if (scanGarrisons) ScanGarrisonsOnce(tm);
+    }
+
+    // A HOST WAITING ALONE MUST GIVE OUT IDS TOO (#71). Someone can join its battle,
+    // and the joiner identifies the pristine board at round 1. The host used to do it
+    // at its first id question, rounds later: crews got ids from wherever their truck
+    // stood by then, waves got none, and every order for them missed on the joiner.
+    internal static bool TracksIds => CoopNet.Connected || CoopNet.Mode == CoopMode.Host;
+
+    private static float _nextAloneIdPass;
+    private static IntPtr _aloneLoggedFor;
+    private static void IdentifyWhileAlone()
+    {
+        if (CoopNet.Mode != CoopMode.Host) return;
+        float now = UnityEngine.Time.realtimeSinceStartup;
+        if (now < _nextAloneIdPass) return;
+        _nextAloneIdPass = now + 0.5f;
+        var tm = TacticalManager.Get();
+        if (tm == null || (_initialPassDone && tm.Pointer == _lastTmPtr)) return;
+        EnsureCoopIds(tm);
+        if (!_initialPassDone || _aloneLoggedFor == tm.Pointer) return;
+        _aloneLoggedFor = tm.Pointer;
+        Plugin.Logger.LogInfo($"[SYNC] Hosting alone: {_coopId.Count} unit(s) identified at round {tm.GetRound()}, ready for a player to join");
     }
 
     // Mid-battle reinforcement: both machines execute the spawn (the host runs
@@ -964,6 +990,40 @@ internal static class DesyncDetector
         if (cref <= -2 && cref != -9) return FindByRosterIndex(-cref - 2);
         return null;
     }
+    // Is this unit riding in something other than what the host says? Only a clear
+    // difference counts; anything unresolved stays where it is.
+#if COOP_DEVTOOLS
+    // Test "wrongbuilding": the AI units a snapshot has inside a building, and that building's tile.
+    internal static List<(Actor actor, int x, int y)> InBuildingsOnHost(TacticalManager tm, string data)
+    {
+        var found = new List<(Actor, int, int)>();
+        EnsureCoopIds(tm);
+        foreach (var entry in (data ?? "").Split(';'))
+        {
+            var f = entry.Split(',');
+            if (f.Length < 15 || f[8] == "1" || f[14] != "-9") continue;
+            if (!int.TryParse(f[0], out int x) || !int.TryParse(f[1], out int y) || !int.TryParse(f[5], out int cid) || cid < 0) continue;
+            var a = FindByCoopId(tm, cid);
+            if (a != null) found.Add((a, x, y));
+        }
+        return found;
+    }
+#endif
+    private static bool InAnotherContainer(TacticalManager tm, Actor a, int cref, Tile hostTile)
+    {
+        try
+        {
+            var here = a.GetContainerEntity();
+            if (here == null) return false;
+            var want = ResolveContainerRef(tm, cref);
+            if (want != null) return want.Pointer != here.Pointer;
+            if (cref != -9) return false;
+            if (here.TryCast<Actor>() != null) return true;   // a vehicle here, a building there
+            var building = hostTile?.GetEntity();
+            return building != null && building.Pointer != here.Pointer;
+        }
+        catch { return false; }
+    }
     internal static bool HardSnapshotPending => _pendingHard != null;
 
     // to: the client that asked (v5), or -1 for everyone.
@@ -1396,6 +1456,7 @@ internal static class DesyncDetector
         // release because the pause was invisible once set.
         if (!CoopNet.Connected)
         {
+            IdentifyWhileAlone();
             if (_syncPauseSince > 0)
             {
                 GuestReload.ClearRejoining();
@@ -1694,6 +1755,17 @@ internal static class DesyncDetector
                     // -9: a structure. The host's x,y is the building's tile.
                     else if (container == null && cref == -9 && x >= 0
                              && ContainerSync.EnterTileLikeEngine(actor, map.GetTile(x, y), $"structure at ({x},{y})")) teleported++;
+                }
+                // ABOARD SOMETHING ELSE (#71): the host's crew left its truck for a
+                // building while this player was away. Out first; the next pass, or the
+                // next routine snapshot, boards the right one.
+                if (hard && x >= 0 && (rosterIdx >= 0 || coopId >= 0) && hereAboard && hostAboard
+                    && InAnotherContainer(tm, actor, cref, map.GetTile(x, y)))
+                {
+                    bool left = ContainerSync.LeaveLikeEngine(actor, map.GetTile(x, y))
+                                || ContainerSync.ForceLeaveContainer(actor, actor.GetLastTile());
+                    Plugin.Logger.LogInfo($"[CONTAINER] '{TemplateNameOf(actor)}' is aboard something else on the host (ref {cref} at ({x},{y})): {(left ? "taken out" : "REFUSED to leave")}");
+                    if (left) teleported++;
                 }
                 if (hard && x >= 0 && (rosterIdx >= 0 || coopId >= 0) && hereAboard && !hostAboard)
                 {

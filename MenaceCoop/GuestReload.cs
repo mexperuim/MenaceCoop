@@ -600,6 +600,9 @@ internal static class GuestReload
     {
         // The guest's restore waits in DesyncDetector for an idle board; the host
         // restores its own board directly (localAllowed), the checkpoint path.
+#if COOP_DEVTOOLS
+        if (!_local) SpawnScenarios.WrongBuildings(_snapshot);
+#endif
         if (_local) DesyncDetector.ApplySnapshot(_snapshot, hard: true, localAllowed: true);
         else DesyncDetector.QueueHardSnapshot(_snapshot);
     }

@@ -1211,8 +1211,12 @@ internal static class DebugSync
     {
         int r;
         try { r = tm.GetRound(); } catch { return; }
-        if ((r != 3 && r != 6) || r == _proutRound || !OurPlayerPhase(tm)) return;
+        bool all = Has("allrout");
+        // Early on: by round 5 the host often has no squad left to break (2026-12-13).
+        if (all ? r != (CoopNet.Mode == CoopMode.Host ? 2 : 4) : r != 3 && r != 6) return;
+        if (r == _proutRound || !OurPlayerPhase(tm)) return;
         _proutRound = r;
+        int broken = 0;   // "allrout" (#81): every squad of ours runs, nobody here can be commanded
         foreach (var a in DesyncDetector.AllActors(tm))
         {
             try
@@ -1224,11 +1228,13 @@ internal static class DebugSync
                 float before = a.GetMorale();
                 a.SetMorale(0f);
                 Plugin.Logger.LogInfo($"[DEBUG] scenario prout: broke our own '{n}' (round {r}): morale {before:F0} -> {a.GetMorale():F0}, state={a.GetMoraleState()}, faction={a.GetFactionID()}");
-                return;
+                broken++;
+                if (!Has("allrout")) return;
             }
             catch { }
         }
-        Plugin.Logger.LogInfo($"[DEBUG] scenario prout: round {r}, no squad of ours to break");
+        if (broken > 0) Plugin.Logger.LogInfo($"[DEBUG] scenario allrout: {broken} of our squad(s) broken in round {r}");
+        else Plugin.Logger.LogInfo($"[DEBUG] scenario prout: round {r}, no squad of ours to break");
     }
 
     // "gpanic" (Nexus "Panic"): at round 3 the host breaks a squad a CLIENT owns,
@@ -1336,9 +1342,14 @@ internal static class DebugSync
     internal static void HarnessScript(TacticalManager tm)
     {
         if (LocalOn && Has("prout") && tm != null && CoopNet.Connected && CoopNet.Mode == CoopMode.Host) PlayerRoutScenario(tm);
+        if (LocalOn && Has("allrout") && tm != null && CoopNet.Connected) PlayerRoutScenario(tm);
         if (LocalOn && Has("gpanic") && tm != null && CoopNet.Connected && CoopNet.Mode == CoopMode.Host) GuestPanicScenario(tm);
         VehicleSlotProbe.LogTacticalOnce(tm);
         if (LocalOn && Has("pass") && tm != null && CoopNet.Connected) PassScenario(tm);
+        if (LocalOn && Has("destroyobj") && tm != null && CoopNet.Connected) SpawnScenarios.DestroyObjectives(tm);
+#if COOP_DEVTOOLS
+        if (LocalOn && Has("crush") && tm != null) SpawnScenarios.CrushFeatures(tm);
+#endif
         if (LocalOn && tm != null) SpawnScenarios.Tick(tm);
         if (LocalOn && Has("defect") && tm != null && CoopNet.Connected && CoopNet.Mode != CoopMode.Host) DefectScenario(tm);
 

@@ -10,6 +10,22 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.5.2 - 2026-12-13 - MENACE v0.8.1
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+
+- Joining a battle the host started alone: enemies get their ids at battle start, and arrivals are recorded while the host is still
+  alone, so the joining player has the same enemies. Before, crews that had left their trucks could be mixed up.
+- Joining or rejoining: an enemy crew that sits in the wrong building or truck is taken out and put in the right one.
+- Autocannon shrapnel no longer hurts a squad a second time on the joining player's screen.
+
+### Known issue
+
+- The game's error window can open when a player joins a running battle (errors about soldiers' positions, seen in tests). Close it
+  and play on.
+
 ## v5.5.1 - 2026-12-13 - MENACE v0.8.1
 
 Everyone in the session must update: players on different mod versions are refused, 5.5.0 and 5.5.1 included.

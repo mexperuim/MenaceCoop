@@ -29,17 +29,10 @@ if ($Release) {
     & (Get-Dotnet) build "$PSScriptRoot\RigGuard\RigGuard.csproj" -c Release -v q -p:GameDir="$GameDir" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "RigGuard does not compile: no save guard, no run" }
 }
+Wait-RigPlaces 2   # before the snapshot: the user may play meanwhile
 $settings = Get-SharedSettings; $saves = Get-Saves
 $out = "$repo\_runs\$Mode-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
-$yield = "$out\yield.log"; $why = "time is up"; $code = 0; $card = ""
-function Start-One($rig, [string[]]$a) {
-    Wait-BesideUser $rig low
-    $console = Join-Path (Get-ItemProperty HKCU:\Software\Valve\Steam).SteamPath "logs\console_log.txt"
-    $offset = (Get-Item $console).Length
-    Start-RigGame $rig $a
-    $p = Get-Process Menace | Where-Object { $_.Path -eq "$rig\Menace.exe" } | Select-Object -First 1
-    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$GameDir\_Tools\Watch-YieldToMain.ps1`"", '-RigPid', $p.Id, '-StartOffset', $offset, '-Log', "`"$yield`""
-}
+$why = "time is up"; $code = 0; $card = ""
 try {
     foreach ($r in $rigs) {
         Install-RigGraphics $r low
@@ -57,9 +50,9 @@ try {
     if ($Mode -eq "loop") { $common += @("-coop_test", "none", "-coop_rounds", "2", "-coop_loop") }
     elseif ($Mode -eq "loadout") { $common += @("-coop_test", "none", "-coop_rounds", "3", "-coop_loadouts"); if ($Minutes -lt 16) { $Minutes = 16 } }
     else { $common += @("-coop_test", "perkfire", "-coop_rounds", "12"); $h += @("-coop_prepfirst", "-coop_biome", "forest") }
-    Start-One $rigs[0] ($common + $h)
+    Start-RigGame $rigs[0] ($common + $h)
     if (-not (Wait-SaveGuard $rigs[0] $run)) { throw "host did not prove its save guard" }
-    Start-One $rigs[1] ($common + @("-coop_guest", "127.0.0.1", "-coop_name", "M2-guest"))
+    Start-RigGame $rigs[1] ($common + @("-coop_guest", "127.0.0.1", "-coop_name", "M2-guest"))
     if (-not (Wait-SaveGuard $rigs[1] $run)) { throw "guest did not prove its save guard" }
     $until = (Get-Date).AddMinutes($Minutes)
     while ((Get-Date) -lt $until) {
@@ -93,7 +86,7 @@ finally {
     $after = Get-Saves
     $c = @(@($saves.Keys) + @($after.Keys) | Sort-Object -Unique | Where-Object { $saves[$_] -ne $after[$_] })
     if ($c.Count) { "SHARED SAVES CHANGED: $($c -join ', ')" } else { "shared saves unchanged: $($saves.Count)" }
-    if ((Test-Path $yield) -and (Select-String $yield -Pattern "rig pid \d+ closed" -Quiet)) { Get-Content $yield | Select-Object -Last 4; $code = 2 }
+    $y = Get-Yield; if ($y) { "YIELDED: $y"; $code = 2 }
 }
 "$Mode ended: $why"; "logs: $out"
 exit $code

@@ -194,7 +194,7 @@ internal static class ReinforcementPatches
     [HarmonyPostfix]
     private static void ActorJoinedFaction(Actor _actor)
     {
-        if (!CoopNet.Connected) return;
+        if (!DesyncDetector.TracksIds) return;
         DesyncDetector.CaptureArrival(_actor);
     }
 
@@ -212,7 +212,7 @@ internal static class ReinforcementPatches
     [HarmonyPrefix]
     private static void BeforeEnteringContainer(Actor __instance)
     {
-        if (!CoopNet.Connected) return;
+        if (!DesyncDetector.TracksIds) return;
         try
         {
             var tm = TacticalManager.Get();
