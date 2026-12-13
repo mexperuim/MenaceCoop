@@ -73,17 +73,32 @@ function Get-Yield {
 }
 function Assert-NotYielded { $y = Get-Yield; if ($y) { throw "YIELDED: $y" } }
 
-# Why no rig may start now, or "": the user has any game open (hard rule, 2026-12-13), or OVERLORD holds the rigs.
+# Why no rig may start now, or "". Beside a game the user has open a rig may start, but only on the hidden desktop
+# (hard rule, 2026-12-13): Beside-User.ps1's own Start-Process sends it there, unless rigs-visible.flag is set.
 function Get-UserReason {
     $p = @(Get-UserPlaying)
-    if ($p.Count) { return "the user is playing $($p -join ', ')" }
+    $hidden = (Get-Command Start-RigHidden -ErrorAction SilentlyContinue) -and (Get-Command Start-Process).CommandType -eq "Function"
+    if ($p.Count -and (-not $hidden -or (Test-Path -LiteralPath (Join-Path $RigTools "rigs-visible.flag")))) { return "the user is playing $($p -join ', ')" }
     if (Test-Path -LiteralPath (Join-Path $RigTools "rigs-hold.flag")) { return "rigs-hold.flag is set" }
     return ""
 }
 
-# Call it BEFORE a run takes its "before" picture of the shared files or sets a deadline. Waits until the user has no
-# game open (no time limit), then until ALL rigs of a test have a place, so the host never sits there without its guest:
-# four games in all, and memory for all of them (Wait-BesideUser's limit for the first, 4 GB for each next one).
+# Proof that a rig we just started leaves the user's keyboard alone. Keep-RigBack writes its count only when the rig
+# closes, so look for ourselves while the window appears. Took it = our rigs close and the battery stops.
+Add-Type 'using System;using System.Runtime.InteropServices;public static class CoopFront{[DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);public static uint Pid(){uint p;GetWindowThreadProcessId(GetForegroundWindow(),out p);return p;}}'
+function Assert-KeyboardFree([int]$RigPid, [int]$Seconds = 25) {
+    if (-not @(Get-UserPlaying).Count) { return }
+    $until = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $until) {
+        if ([CoopFront]::Pid() -eq $RigPid) { Stop-OurRigs; throw "KEYBOARD TAKEN by rig pid $RigPid while the user plays: our rigs are closed" }
+        Start-Sleep -Milliseconds 25
+    }
+    Write-Host "  keyboard stayed with the user for $Seconds s"
+}
+
+# Call it BEFORE a run takes its "before" picture of the shared files or sets a deadline. Waits until ALL rigs of a
+# test have a place, so the host never sits there without its guest: four games in all (three while the user plays),
+# and memory for all of them (Wait-BesideUser's limit for the first, 4 GB for each next one).
 # None of our rigs runs yet, so a Play click here only means: wait. Start-RigGame still checks every single start.
 function Wait-RigPlaces([int]$Need = 2, [int]$Minutes = 60) {
     if ((Get-RigPath 1).StartsWith([IO.Path]::GetTempPath())) { return }   # tools\Test-Yield.ps1's stand-ins need no room
@@ -100,9 +115,10 @@ function Wait-RigPlaces([int]$Need = 2, [int]$Minutes = 60) {
         else { $why = Get-UserReason }
         if ($why) { $until = (Get-Date).AddMinutes($Minutes) }
         else {
-            $others = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -notmatch '\\common\\(Menace|Menace2|MenaceM[1-4])\\Menace\.exe$' })
-            $want = 7168 + 4096 * ($Need - 1); $free = Get-GpuFree
-            if ($others.Count + $Need -gt 4) { $why = "no $Need places, running: " + (($others | ForEach-Object { Split-Path (Split-Path $_.Path) -Leaf }) -join ', ') }
+            $playing = @(Get-UserPlaying).Count -gt 0      # the same limits as Wait-BesideUser, for all our rigs at once
+            $others = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -notmatch '\\common\\MenaceM[1-4]\\Menace\.exe$' })
+            $want = $(if ($playing) { 9216 } else { 7168 }) + 4096 * ($Need - 1); $free = Get-GpuFree
+            if ($others.Count + $Need -gt $(if ($playing) { 3 } else { 4 })) { $why = "no $Need places, running: " + (($others | ForEach-Object { if ($_.Path) { Split-Path (Split-Path $_.Path) -Leaf } else { "Menace" } }) -join ', ') }
             elseif ($free -lt $want) { $why = "$free of $want MB graphics memory free" }
             else { return }
             if ((Get-Date) -gt $until) { throw "NOT STARTED: after $Minutes minutes, $why" }
@@ -115,7 +131,7 @@ function Wait-RigPlaces([int]$Need = 2, [int]$Minutes = 60) {
 
 function Stop-OurRigs { Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' } | Stop-Process -Force }
 
-# Every rig start goes through here: it waits until the user has no game open, runs on the lowest
+# Every rig start goes through here: it waits for a place beside the user's game, runs on the lowest
 # graphics unless the arguments say -riggraphics high, keeps the windows in the background, and
 # starts the watcher that closes this rig when the user presses Play.
 function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
@@ -144,7 +160,15 @@ function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
         }
     }
     # tools\Test-Yield.ps1 starts small stand-ins from the temp folder: they need no room.
-    if (-not $rig.StartsWith([IO.Path]::GetTempPath())) { Wait-BesideUser $rig $mode -Minutes $(if ($ours) { 5 } else { 60 }) }
+    if (-not $rig.StartsWith([IO.Path]::GetTempPath())) {
+        try { Wait-BesideUser $rig $mode -Minutes $(if ($ours) { $GuestWaitMinutes } else { 60 }) }
+        catch {
+            if (-not $ours) { throw }
+            Stop-OurRigs      # no room for the guest is not a test result
+            $script:YieldWhy = "$($_.Exception.Message), $(Split-Path $rig -Leaf) could not start; our rigs are closed"
+            throw "YIELDED: $script:YieldWhy"
+        }
+    }
     Assert-NotYielded
     $offset = if (Test-Path -LiteralPath $SteamConsole) { (Get-Item -LiteralPath $SteamConsole).Length } else { 0 }
     $p = Start-Process (Join-Path $rig "Menace.exe") -WorkingDirectory $rig -PassThru -ArgumentList $GameArgs
@@ -160,6 +184,7 @@ function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
         Start-Sleep -Milliseconds 500
     }
     Write-Host "  $(Split-Path $rig -Leaf) started (pid $($p.Id)), its watcher runs"
+    Assert-KeyboardFree $p.Id
 }
 
 # True once this start of the rig has proven its saves go to its own folder. Callers
