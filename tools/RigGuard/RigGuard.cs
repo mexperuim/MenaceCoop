@@ -29,7 +29,7 @@ public sealed class RigGuardMelon : MelonMod
     public override void OnUpdate()
     {
         if (!SelfTest.OnDevRig) return;
-        SaveGuard.Check(); GameErrors.Tick(); RigQuiet.Tick();
+        SaveGuard.Check(); GameErrors.Tick(); RigQuiet.Tick(); SoundCheck.Tick();
     }
 }
 

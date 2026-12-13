@@ -1,9 +1,14 @@
-﻿# MenaceCoop v5.5.0 (MelonLoader)
+﻿# MenaceCoop v5.5.1 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.5.1
+Tested on MENACE v0.8.1. **Everyone in the session must update:** 5.5.1 and 5.5.0 refuse each other.
+- Changed: the sound when it becomes your turn is now off by default, also if you already used 5.5.0. Switch it on with **Sound when it is your turn** in the co-op panel, under **Banners and sound**.
+- Improved: switches in the co-op panel are saved the moment you press them.
 
 ## What's new in v5.5.0
 Tested on MENACE v0.8.1. **Everyone in the session must update:** players on different mod versions are refused.
@@ -199,8 +204,8 @@ save automatically.
 
 ### Taking turns
 - One player acts at a time; when you have nothing left to move, your partner gets the
-  turn. A banner shows whose turn it is. A sound plays when it becomes yours
-  (switch it off in the co-op panel).
+  turn. A banner shows whose turn it is. You can also have a sound when it becomes yours
+  (off by default; switch it on in the co-op panel).
 - While the enemy is acting, nobody can give orders: the guest sees "Hold on -- the
   enemy is acting" until it finishes.
 - **PASS TURN TO PARTNER** hands over whenever you like.

@@ -215,6 +215,8 @@ public class CoopRunner : MonoBehaviour
         {
             cfg.Value = !cfg.Value;
             if (b != null) b.text = prefix + (cfg.Value ? "ON" : "OFF");
+            // Saved at once: otherwise only a clean exit writes it, and a crash loses the choice.
+            try { MelonLoader.MelonPreferences.Save(); } catch (Exception e) { Plugin.Logger.LogWarning($"[UI] Could not save the settings: {e.Message}"); }
         });
         return b;
     }
@@ -958,13 +960,12 @@ public class CoopRunner : MonoBehaviour
             versionHeader.style.marginTop = new StyleLength(6f);
             _container.Add(versionHeader);
             _container.Add(MakeToggle(VersionGate.SettingLabel + ": ", Plugin.AllowDifferentModVersions));
-            _container.Add(MakeToggle("Sound when it is your turn: ", Plugin.TurnSound));
 
             // On-screen notifications. Some players find the orange banner
             // firing constantly during a battle distracting -- turning it off
             // hides the notification only; corrections still happen and are
             // still written to the log.
-            var bannerHeader = new Label("ON-SCREEN BANNERS");
+            var bannerHeader = new Label("BANNERS AND SOUND");
             StyleLabel(bannerHeader);
             bannerHeader.style.unityFontStyleAndWeight = FontStyle.Bold;
             bannerHeader.style.marginTop = new StyleLength(6f);
@@ -974,6 +975,7 @@ public class CoopRunner : MonoBehaviour
             // be able to switch it off from the obvious place. These default OFF
             // for the red and orange ones (see Plugin.Load) -- that is about what
             // a fresh install SHOWS, not about hiding the control.
+            _container.Add(MakeToggle("Sound when it is your turn: ", Plugin.TurnSound));
             _container.Add(MakeToggle("Green turn banner: ", Plugin.ShowPhaseBanner));
             _container.Add(MakeToggle("Orange warning banner: ", Plugin.ShowWarningBanner));
             _container.Add(MakeToggle("Red alert banner: ", Plugin.ShowAlertBanner));

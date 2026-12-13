@@ -10,6 +10,17 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.5.1 - 2026-12-13 - MENACE v0.8.1
+
+Everyone in the session must update: players on different mod versions are refused, 5.5.0 and 5.5.1 included.
+
+### Changed
+
+- The sound when it becomes your turn is now off by default, also for players who already used 5.5.0. Switch it on in the co-op
+  panel under "Banners and sound" ("Sound when it is your turn"). The setting is now called `YourTurnSound`; the old `TurnSound`
+  line is removed.
+- Switches in the co-op panel are saved the moment you press them, not only when the game closes.
+
 ## v5.5.0 - 2026-12-13 - MENACE v0.8.1
 
 Everyone in the session must update: players on different mod versions are refused.

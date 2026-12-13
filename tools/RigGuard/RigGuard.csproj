@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <Compile Include="RigGuard.cs" />
+    <Compile Include="SoundCheck.cs" />
     <Compile Include="..\..\MenaceCoopMelon\SaveGuard.cs" />
     <Compile Include="..\..\MenaceCoopMelon\RigQuiet.cs" />
     <Compile Include="..\..\MenaceCoopMelon\GameErrors.cs" />
