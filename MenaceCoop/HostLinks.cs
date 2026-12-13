@@ -36,6 +36,7 @@ internal sealed class Link
     internal volatile bool Refused;     // different game build (VersionGate): not a player, about to be closed
     internal string Remote = "?";
     internal ulong SteamId;             // Steam P2P link (no socket); 0 for TCP
+    internal long GreetedAt;            // Steam: when our last hello went out (CoopNet.PumpSteamHost); 0 = with the link
 }
 
 internal static class HostLinks

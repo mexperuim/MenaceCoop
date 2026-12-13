@@ -10,6 +10,20 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.4.2 - 2026-12-13 - MENACE v0.8.1
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+
+- Steam: a friend could stay stuck on "connecting" after entering the Steam lobby if their PC had been on for more than 24 days. Shutting Windows down does not always reset that time; a restart does.
+- Steam: a friend whose connection dropped could stay stuck on "connecting" for ever. They now reconnect by themselves.
+
+### Added
+
+- Steam: if Steam cannot connect two PCs, the co-op panel now shows Steam's reason, and the mod keeps trying. The log says why
+  a player is not let in.
+
 ## v5.4.1 - 2026-12-12 - MENACE v0.8.1
 
 Everyone in the session must update: v5.4.1 and older versions build different maps.

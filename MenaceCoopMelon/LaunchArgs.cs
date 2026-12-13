@@ -32,6 +32,13 @@ namespace MenaceCoop;
 //   -coop_sound                 keep the rig's sound (dev builds mute it)
 //   -coop_photo                 page photos, the same moment on both screens (dev builds; RigPhoto.cs)
 //   -coop_shots                 pictures of every screen and round (dev builds; RigShots.cs)
+//   -coop_steamself host|host2|guest|guest2   rigs connect over real Steam P2P on one account, no hands (dev builds).
+//                               The host loads its campaign once the first guest is in; host2 lets the second guest
+//                               into the lobby only after the first one has synced
+//   -coop_oldsteam              the Steam handshake as 5.4.1 had it, to show a fault (dev builds)
+//   -coop_uptime DAYS           pretend Windows has been up this much longer (dev builds; Steam handshake clock)
+//   -coop_losehello             host: our pings and first hello never arrive (dev builds)
+//   -coop_droplink SECONDS      host: lose the player's link once, without the player noticing (dev builds)
 //   -coop_run ID                tag for this start, repeated in the [SAVEGUARD] OK line
 //
 // DEV RIGS ONLY: ignored unless the _CoopModDev marker sits beside the game
@@ -134,6 +141,39 @@ internal static class LaunchArgs
                     if (next != null) SaveGuard.RunId = next;
 #endif
                     if (next != null) i++;
+                    break;
+                case "-coop_steamself":
+#if COOP_DEVTOOLS
+                    Plugin.ModeSetting.Value = "Off"; Plugin.SteamSelfTest.Value = true;
+                    // Otherwise the rig's own settings walk the host into a battle.
+                    Plugin.SelfTestAutoPlay.Value = false; Plugin.SelfTestLoopMissions.Value = false;
+                    SteamLobby.AutoSelfTest = next ?? "host";
+                    if (SteamLobby.AutoSelfTest == "guest2") CoopNet.DevGuest = 1;
+                    Note("[DEVTOOLS] Steam self test, " + SteamLobby.AutoSelfTest);
+#endif
+                    if (next != null) i++;
+                    break;
+                case "-coop_uptime":
+#if COOP_DEVTOOLS
+                    if (double.TryParse(next, out double days)) { CoopNet.DevUptimeMs = (long)(days * 86400000.0); Note("[DEVTOOLS] uptime + " + next + " days"); }
+#endif
+                    if (next != null) i++;
+                    break;
+                case "-coop_droplink":
+#if COOP_DEVTOOLS
+                    if (float.TryParse(next, out float dropAt)) { SteamLobby.DropLinkAfter = dropAt; Note("[DEVTOOLS] link dropped after " + next + " s"); }
+#endif
+                    if (next != null) i++;
+                    break;
+                case "-coop_oldsteam":
+#if COOP_DEVTOOLS
+                    CoopNet.DevOld = true; Note("[DEVTOOLS] Steam handshake of 5.4.1");
+#endif
+                    break;
+                case "-coop_losehello":
+#if COOP_DEVTOOLS
+                    CoopNet.DevLoseHello = true; Note("[DEVTOOLS] the host's pings and first hello are lost");
+#endif
                     break;
                 case "-coop_loadtest":
                     UiAutopilot.LoadPinnedAtTitle = true; Note("load the test save"); break;

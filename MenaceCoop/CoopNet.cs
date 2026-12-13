@@ -204,7 +204,7 @@ internal static class CoopNet
     // v5 host: every player allowed to join over Steam (PartnerSteamId may hold a
     // list). A client still has exactly one partner: the host.
     private static readonly System.Collections.Generic.HashSet<ulong> _steamAllowed = new();
-    private static readonly System.Collections.Generic.Dictionary<ulong, int> _steamPingAt = new();
+    private static readonly System.Collections.Generic.Dictionary<ulong, long> _steamPingAt = new();
     // Host: refused by VersionGate. Steam keeps delivering packets a client sent
     // before it noticed; they must not open a new link (PumpSteamHost).
     private static readonly System.Collections.Generic.HashSet<ulong> _steamRefused = new();
@@ -242,10 +242,41 @@ internal static class CoopNet
 #else
     internal static bool SteamSelfTest => false;
 #endif
-    private static int SteamSendChannel => SteamSelfTest ? (Mode == CoopMode.Host ? 11 : 10) : 0;
-    private static int SteamReadChannel => SteamSelfTest ? (Mode == CoopMode.Host ? 10 : 11) : 0;
-    private static int _lastPingAt;
-    private static int _lastStateCheckAt;
+#if COOP_DEVTOOLS
+    // A SECOND GUEST on the same account gets its own pair of channels, and on the
+    // host an id of its own (ours + 1), so the host has two separate Steam players.
+    internal static int DevGuest;               // guest: 0 = first, 1 = second
+    internal static ulong DevSecondId;          // host: the second guest's made-up id; 0 = one guest
+    // Play 5.4.1: its 32 bit clock, its deaf guest, its single hello (-coop_oldsteam).
+    internal static bool DevOld;
+    private static readonly int[] _selfChannels = { 10, 12 };
+    private static int[] HostReadChannels => SteamSelfTest ? _selfChannels : _channel0;
+    private static int SteamReadChannel => SteamSelfTest ? 11 + 2 * DevGuest : 0;
+    private static int SendChannel(ulong to) => !SteamSelfTest ? 0
+        : Mode == CoopMode.Host ? (to == DevSecondId ? 13 : 11) : 10 + 2 * DevGuest;
+    private static ulong RealId(ulong id) => SteamSelfTest && id == DevSecondId ? id - 1 : id;
+    private static bool DevHits(ulong id) => id == DevSecondId;     // faults are for the second guest only
+#else
+    private const bool DevOld = false;
+    private const int SteamReadChannel = 0;
+    private static int[] HostReadChannels => _channel0;
+    private static int SendChannel(ulong to) => 0;
+    private static ulong RealId(ulong id) => id;
+#endif
+    private static readonly int[] _channel0 = { 0 };
+    // DEV: pretend Windows has been up this many milliseconds longer (-coop_uptime).
+    internal static long DevUptimeMs;
+    // 64 BIT, NEVER Environment.TickCount. That one is negative while Windows has
+    // been up 24.9 to 49.7 days (and shutting down with Fast Startup does not reset
+    // it). Against a last ping of 0 "more than 2 s ago" was then never true: a guest
+    // on such a PC sent no ping and accepted no session, and sat in the lobby for
+    // ever while everyone else got in.
+    private static long TickNow() => DevOld ? unchecked((int)(Environment.TickCount64 + DevUptimeMs)) : Environment.TickCount64 + DevUptimeMs;
+    private const long Never = long.MinValue / 2;
+    private static long NoPingYet => DevOld ? 0 : Never;
+    private static long _lastPingAt = Never;
+    private static long _lastStateCheckAt = Never;
+    private static long _steamConnectedAt;      // client: when the host's first packet came
     private static bool _steamErrorLogged;
 
     internal static void StartSteam(CoopMode mode, ulong partnerSteamId)
@@ -267,7 +298,10 @@ internal static class CoopNet
         _steamActive = true;
         _steamErrorLogged = false;
         _steamSendFailures = 0;
-        _lastPingAt = 0;
+        _lastPingAt = NoPingYet;
+        _lastStateCheckAt = Never;
+        _waits.Clear();
+        _noted.Clear();
         try { Steamworks.SteamNetworking.AllowP2PPacketRelay(true); }
         catch (Exception e) { Plugin.Logger.LogWarning($"[NET] AllowP2PPacketRelay failed: {e.Message}"); }
         Status = mode == CoopMode.Host
@@ -285,8 +319,57 @@ internal static class CoopNet
     internal static void AllowSteamPeer(ulong id)
     {
         if (!_steamActive || Mode != CoopMode.Host || id == 0) return;
-        if (_steamAllowed.Add(id)) Plugin.Logger.LogInfo($"[NET] Steam P2P handshake with {id} started (lobby member)");
+        bool first = _steamAllowed.Add(id);
+        _waits.Remove(id);
+        Plugin.Logger.LogInfo($"[NET] Steam P2P handshake with {id} {(first ? "started" : "goes on")} (lobby member)");
     }
+
+    // ---- a handshake that gets no answer ----
+    // It used to be silent: the lobby said "connecting" and nothing followed, on
+    // screen or in the log. Now Steam's own state of the link is logged, a link
+    // Steam gave up on is closed so that the next ping starts a new one, and the
+    // player is told.
+    private sealed class Wait { internal long Since, CheckAt, ReportAt; internal int Pings, Errors; }
+    private static readonly System.Collections.Generic.Dictionary<ulong, Wait> _waits = new();
+    private static readonly System.Collections.Generic.HashSet<string> _noted = new();
+
+    private static void NoteOnce(string key, string text) { if (_noted.Add(key)) Plugin.Logger.LogWarning(text); }
+
+    // Every frame for a player we are not linked to. Steam needs a few seconds for
+    // a first connection, more through its relay.
+    private static void WatchHandshake(ulong id, long now, string who)
+    {
+        if (!_waits.TryGetValue(id, out var w)) _waits[id] = w = new Wait { Since = now, CheckAt = now + 5000, ReportAt = now + 10000 };
+        if (now < w.CheckAt) return;
+        w.CheckAt = now + 5000;
+        bool known = Steamworks.SteamNetworking.GetP2PSessionState(new Steamworks.CSteamID(RealId(id)), out var st);
+        int error = known ? st.m_eP2PSessionError : 0;
+        long secs = (now - w.Since) / 1000;
+        if (error != 0)
+        {
+            w.Errors++;
+            if (w.Errors <= 3 || w.Errors % 12 == 0)
+                Plugin.Logger.LogWarning($"[NET] Steam could not reach {who} ({id}): {SteamErrorText(error)}; starting the connection again (failure {w.Errors}, {secs} s)");
+            CloseSteamSession(id);
+        }
+        if (now < w.ReportAt) return;
+        w.ReportAt = now + 30000;
+        Plugin.Logger.LogWarning($"[NET] No answer from {who} ({id}) for {secs} s: {w.Pings} ping(s) sent, Steam session "
+            + (known ? $"active={st.m_bConnectionActive} connecting={st.m_bConnecting} relay={st.m_bUsingRelay} error={error} queued={st.m_nPacketsQueuedForSend}" : "none")
+            + $", failures {w.Errors}");
+        Status = $"Steam: no answer from {who} for {secs} s, still trying"
+            + (w.Errors > 0 ? $" ({SteamErrorText(error != 0 ? error : 4)})" : "")
+            + (secs >= 40 ? " -- or connect by direct IP" : "");
+    }
+
+    private static string SteamErrorText(int e) => e switch
+    {
+        1 => "error 1, the game is not running there",
+        2 => "error 2, a Steam account has no rights to the game",
+        3 => "error 3, not logged in to Steam",
+        4 => "error 4, no reply: a firewall or router may block it",
+        _ => $"error {e}",
+    };
 
     private static void StopSteam()
     {
@@ -306,13 +389,21 @@ internal static class CoopNet
         try
         {
             var partner = new Steamworks.CSteamID(_partnerSteamId);
-            int now = Environment.TickCount;
+            long now = TickNow();
 
-            if (!_connected && now - _lastPingAt > 2000)
+            if (!_connected)
             {
-                _lastPingAt = now;
-                Steamworks.SteamNetworking.AcceptP2PSessionWithUser(partner);
-                SteamSend(new CoopMsg { T = "ping", Ver = Plugin.PluginVersion });
+                WatchHandshake(_partnerSteamId, now, "the host");
+                if (now - _lastPingAt > 2000)
+                {
+                    _lastPingAt = now;
+                    _waits[_partnerSteamId].Pings++;
+                    Steamworks.SteamNetworking.AcceptP2PSessionWithUser(partner);
+#if COOP_DEVTOOLS
+                    _devAccepted = true;
+#endif
+                    SteamSend(new CoopMsg { T = "ping", Ver = Plugin.PluginVersion });
+                }
             }
 
             while (Steamworks.SteamNetworking.IsP2PPacketAvailable(out uint size, SteamReadChannel))
@@ -321,10 +412,15 @@ internal static class CoopNet
                 if (!Steamworks.SteamNetworking.ReadP2PPacket(buf, size, out uint msgSize, out Steamworks.CSteamID remote, SteamReadChannel))
                     break;
                 if (remote.m_SteamID != _partnerSteamId) continue; // strangers are ignored
+#if COOP_DEVTOOLS
+                if (SteamSelfTest && !_devAccepted) continue;
+#endif
 
                 if (!_connected)
                 {
                     _connected = true;
+                    _steamConnectedAt = now;
+                    _waits.Remove(_partnerSteamId);
                     Status = "Steam: connected to partner";
                     Plugin.Logger.LogInfo("[NET] Steam P2P session established");
                     Send(Hello());
@@ -333,7 +429,21 @@ internal static class CoopNet
                 var managed = new byte[msgSize];
                 for (int i = 0; i < msgSize; i++) managed[i] = buf[i];
                 var msg = JsonSerializer.Deserialize<CoopMsg>(Encoding.UTF8.GetString(managed));
-                if (msg != null && msg.T != "ping") Incoming.Enqueue(msg);
+                if (msg == null) continue;
+                if (msg.T != "ping") { Incoming.Enqueue(msg); continue; }
+                // The host pings only while it has NO link to us. Pings from before
+                // our first packet reached it can still arrive, hence the 10 s; after
+                // that, it lost us (Steam told only the host, or it started over) and
+                // both sides would wait for ever. Start over, as a closed socket would:
+                // leaving here lets one frame pass with the connection down.
+                if (!DevOld && now - _steamConnectedAt > 10000)
+                {
+                    Plugin.Logger.LogWarning("[NET] The host is handshaking again: it lost the connection to us; reconnecting");
+                    _connected = false;
+                    _lastPingAt = NoPingYet;
+                    Status = "Steam: connection lost, retrying...";
+                    return;
+                }
             }
 
             if (_connected)
@@ -348,7 +458,8 @@ internal static class CoopNet
                         Plugin.Logger.LogWarning($"[NET] Steam P2P session error {st.m_eP2PSessionError}; disconnected");
                         _connected = false;
                         Status = "Steam: connection lost, retrying...";
-                        _lastPingAt = 0; // resume handshake pings
+                        CloseSteamSession(_partnerSteamId);
+                        _lastPingAt = NoPingYet; // resume handshake pings
                     }
                 }
             }
@@ -377,8 +488,8 @@ internal static class CoopNet
     {
         var payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(msg));
         bool ok = Steamworks.SteamNetworking.SendP2PPacket(
-            new Steamworks.CSteamID(to), payload, (uint)payload.Length,
-            Steamworks.EP2PSend.k_EP2PSendReliable, SteamSendChannel);
+            new Steamworks.CSteamID(RealId(to)), payload, (uint)payload.Length,
+            Steamworks.EP2PSend.k_EP2PSendReliable, SendChannel(to));
         if (ok || msg.T == "ping") return;
         _steamSendFailures++;
         if (_steamSendFailures <= 10 || _steamSendFailures % 100 == 0)
@@ -388,28 +499,52 @@ internal static class CoopNet
     // HOST over Steam (v5): one link per allowed player. Same mutual-send
     // handshake as before, per player; their packets carry the link, and each
     // link's queue is drained here.
+#if COOP_DEVTOOLS
+    // [DEVTOOLS] Self test. On one account Steam delivers everything at once; between
+    // two accounts nothing arrives until this side accepted the session. _devAccepted
+    // plays that rule for the guest. DevLoseHello: the host's pings and its first
+    // hello never arrive.
+    private static bool _devAccepted;
+    internal static bool DevLoseHello;
+#endif
+
     private static void PumpSteamHost()
     {
         try
         {
-            int now = Environment.TickCount;
+            long now = TickNow();
             foreach (var id in _steamAllowed)
             {
-                if (HostLinks.BySteamId(id) != null) continue;
-                if (_steamPingAt.TryGetValue(id, out int at) && now - at < 2000) continue;
+                if (HostLinks.BySteamId(id) != null) { _waits.Remove(id); continue; }
+                // Somebody typed in by hand may simply not be there yet; somebody in
+                // the lobby is, and should answer.
+                if (SteamLobby.IsMember(id)) WatchHandshake(id, now, SteamLobby.NameOf(id));
+                if (_steamPingAt.TryGetValue(id, out long at) && now - at < 2000) continue;
                 _steamPingAt[id] = now;
-                var cid = new Steamworks.CSteamID(id);
+                if (_waits.TryGetValue(id, out var wait)) wait.Pings++;
+                var cid = new Steamworks.CSteamID(RealId(id));
                 Steamworks.SteamNetworking.AcceptP2PSessionWithUser(cid);
+#if COOP_DEVTOOLS
+                if (DevLoseHello && DevHits(id)) continue;
+#endif
                 SteamSend(new CoopMsg { T = "ping", Ver = Plugin.PluginVersion }, id);
             }
 
-            while (Steamworks.SteamNetworking.IsP2PPacketAvailable(out uint size, SteamReadChannel))
+            foreach (int channel in HostReadChannels)
+            while (Steamworks.SteamNetworking.IsP2PPacketAvailable(out uint size, channel))
             {
                 var buf = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>(size);
-                if (!Steamworks.SteamNetworking.ReadP2PPacket(buf, size, out uint msgSize, out Steamworks.CSteamID remote, SteamReadChannel))
+                if (!Steamworks.SteamNetworking.ReadP2PPacket(buf, size, out uint msgSize, out Steamworks.CSteamID remote, channel))
                     break;
                 ulong rid = remote.m_SteamID;
-                if (!_steamAllowed.Contains(rid)) continue;          // strangers are ignored
+#if COOP_DEVTOOLS
+                if (channel == 12) rid++;       // the second guest of a self test
+#endif
+                if (!_steamAllowed.Contains(rid))                    // strangers are ignored
+                {
+                    NoteOnce("stranger " + rid, $"[NET] Ignoring {rid}: not in our Steam lobby and not listed in PartnerSteamId");
+                    continue;
+                }
                 var managed = new byte[msgSize];
                 for (int i = 0; i < msgSize; i++) managed[i] = buf[i];
                 var msg = JsonSerializer.Deserialize<CoopMsg>(Encoding.UTF8.GetString(managed));
@@ -421,7 +556,11 @@ internal static class CoopNet
                     // not aware that we closed: only starting over counts.
                     if (_steamRefused.Contains(rid) && msg.T != "ping" && msg.T != "hello") continue;
                     int max = Math.Max(2, Math.Min(Peers.MaxSeats, Plugin.MaxPlayers?.Value ?? 4));
-                    if (HostLinks.Count >= max - 1) continue;          // full
+                    if (HostLinks.Count >= max - 1)                    // full
+                    {
+                        NoteOnce("full " + rid, $"[NET] {rid} cannot join: the session is full ({max} players, MaxPlayers)");
+                        continue;
+                    }
                     _steamRefused.Remove(rid);
                     link = HostLinks.AddSteam(rid);
                     Plugin.Logger.LogInfo($"[NET] Steam P2P session with {rid} established");
@@ -442,6 +581,19 @@ internal static class CoopNet
                         HostLinks.ReplaceSteam(link);
                         HostLinks.AddSteam(rid);
                     }
+                    // No seat, so no hello from them yet, and still pinging: our own
+                    // hello never arrived (they left and came back while it was under
+                    // way). We do not ping a player who has a link, so without
+                    // this nobody would ever speak first again.
+                    else if (!DevOld && now - link.GreetedAt > 3000)
+                    {
+                        if (link.GreetedAt != 0)
+                        {
+                            Plugin.Logger.LogInfo($"[NET] {rid} still has no answer from us; greeting again on link {link.Id}");
+                            link.Out.Enqueue(HelloFor(link));
+                        }
+                        link.GreetedAt = now;
+                    }
                     continue;
                 }
                 msg.ViaLink = link.Id;
@@ -452,7 +604,13 @@ internal static class CoopNet
             foreach (var link in HostLinks.Snapshot())
             {
                 if (link.SteamId == 0 || !link.Up) continue;
-                while (link.Out.TryDequeue(out var m)) SteamSend(m, link.SteamId);
+                while (link.Out.TryDequeue(out var m))
+                {
+#if COOP_DEVTOOLS
+                    if (DevLoseHello && DevHits(link.SteamId) && m.T == "hello") { DevLoseHello = false; Plugin.Logger.LogInfo("[NET] [DEVTOOLS] our hello is lost"); continue; }
+#endif
+                    SteamSend(m, link.SteamId);
+                }
             }
 
             if (!SteamSelfTest && now - _lastStateCheckAt > 3000)
