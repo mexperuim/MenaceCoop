@@ -545,6 +545,9 @@ internal static class UiAutopilot
                 // first tick exactly as before: nothing below runs for them.
                 if (prep != null && !LaunchEnabled(prep) && AssignSquads(prep)) return;
 #if COOP_DEVTOOLS
+                if (prep != null && LoadoutLab.Hold()) return;
+#endif
+#if COOP_DEVTOOLS
                 if (RigPhoto.PrepHold()) return;
 #endif
                 Press(prep?.m_StartMissionButton, "StartMission");

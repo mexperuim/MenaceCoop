@@ -10,6 +10,39 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.5.1 - 2026-12-13 - MENACE v0.8.1
+
+Everyone in the session must update: players on different mod versions are refused, 5.5.0 and 5.5.1 included.
+
+### Changed
+
+- The sound when it becomes your turn is now off by default, also for players who already used 5.5.0. Switch it on in the co-op
+  panel under "Banners and sound" ("Sound when it is your turn"). The setting is now called `YourTurnSound`; the old `TurnSound`
+  line is removed.
+- Switches in the co-op panel are saved the moment you press them, not only when the game closes.
+
+## v5.5.0 - 2026-12-13 - MENACE v0.8.1
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+
+- Planning: two players changing equipment could create extra copies of an item, also in the host's campaign. If both pick the last
+  one, the host decides; the other player gets a message and the squad keeps what it wore.
+- Planning: opening an equipment list on the host no longer sends every listed item to the partner's screen.
+- Items, vouchers and leaders the host receives reach the partner at once, also ones nobody owned before.
+- The partner no longer sees promotion points and O.C.I. components counted twice when the host is paid.
+- After squads are lost, the partner's objective counter now shows the host's number.
+
+### Changed
+
+- Partner: the last battle's units are now stopped before the next mission loads, because they could cause errors there. This should
+  make the game's error window rarer; it may still open.
+
+### Added
+
+- A sound when it becomes your turn. Switch it off in the co-op panel ("Sound when it is your turn") or with `TurnSound`.
+
 ## v5.4.2 - 2026-12-13 - MENACE v0.8.1
 
 Everyone in the session must update: players on different mod versions are refused.

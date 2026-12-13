@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- DEV ONLY, never released. Run-Slot.ps1 -Release puts it beside the RELEASE MenaceCoop.dll, which has no
+       save guard of its own. It compiles the dev build's own guard files, so there is one guard, not two. -->
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>CoopRigGuard</AssemblyName>
+    <RootNamespace>MenaceCoop</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);MELON;COOP_DEVTOOLS</DefineConstants>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Games\steamapps\common\Menace</GameDir>
+    <SharedDir Condition="Exists('../../../_Tools/Shared/PatchReport.cs')">../../../_Tools/Shared</SharedDir>
+    <SharedDir Condition="'$(SharedDir)' == ''">../../Shared</SharedDir>
+    <MelonDir>$(GameDir)\MelonLoader</MelonDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="RigGuard.cs" />
+    <Compile Include="SoundCheck.cs" />
+    <Compile Include="..\..\MenaceCoopMelon\SaveGuard.cs" />
+    <Compile Include="..\..\MenaceCoopMelon\RigQuiet.cs" />
+    <Compile Include="..\..\MenaceCoopMelon\GameErrors.cs" />
+    <Compile Include="$(SharedDir)/PatchReport.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="MelonLoader"><HintPath>$(MelonDir)\net6\MelonLoader.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(MelonDir)\net6\0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppInterop.Runtime"><HintPath>$(MelonDir)\net6\Il2CppInterop.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppInterop.Common"><HintPath>$(MelonDir)\net6\Il2CppInterop.Common.dll</HintPath><Private>false</Private></Reference>
+    <GameAssembly Include="$(MelonDir)\Il2CppAssemblies\*.dll" Exclude="$(MelonDir)\Il2CppAssemblies\UnityEngine.dll" />
+    <Reference Include="@(GameAssembly)"><Private>false</Private></Reference>
+  </ItemGroup>
+
+</Project>

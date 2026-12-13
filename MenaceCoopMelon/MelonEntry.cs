@@ -43,7 +43,7 @@ public class Plugin : MelonMod
     // than restarted, so a version number never means two different things. The
     // BepInEx build stays frozen at 3.14.0 as the last of its line. v5 is
     // reserved for more than two players (user, 2026-09-27).
-    public const string PluginVersion = "5.4.2";   // v5: 2-4 players (user 2026-10-04: release as v5)
+    public const string PluginVersion = "5.5.1";   // v5: 2-4 players (user 2026-10-04: release as v5)
     internal static string ReportedVersion = PluginVersion;   // what partners are told; only -coop_fakemodver (dev builds) changes it
 
     internal static LogShim Logger;
@@ -98,6 +98,7 @@ public class Plugin : MelonMod
     internal static MelonPreferences_Entry<bool> LockGameSpeed;
     internal static MelonPreferences_Entry<float> StallRecoverySeconds;
     internal static MelonPreferences_Entry<bool> ShowPhaseBanner;
+    internal static MelonPreferences_Entry<bool> TurnSound;
     internal static MelonPreferences_Entry<bool> ShowWarningBanner;
     internal static MelonPreferences_Entry<bool> ShowAlertBanner;
     internal static MelonPreferences_Entry<bool> CheckEnemyRoster;
@@ -211,6 +212,12 @@ public class Plugin : MelonMod
 
         ShowPhaseBanner = ui.CreateEntry("ShowPhaseBanner", true, "ShowPhaseBanner",
             "Show the green 'YOUR TURN / PLAYER N IS ACTING' banner at the top of the screen during battle.");
+        // OFF BY DEFAULT (user, 2026-12-13). 5.5.0 had it on and saved "TurnSound = true" for
+        // everybody, and a saved value beats a new default: hence a new name, and the old line goes.
+        TurnSound = ui.CreateEntry("YourTurnSound", false, "YourTurnSound",
+            "Play a sound when it becomes your turn in battle. Off by default. With the game in the background it is the Windows notification sound.");
+        try { ui.CreateEntry("TurnSound", false); ui.DeleteEntry("TurnSound"); }
+        catch (Exception e) { Logger.LogWarning($"Could not remove the old TurnSound setting: {e.Message}"); }
         // OFF BY DEFAULT -- these two are DEBUGGING output, not gameplay UI.
         // Everything they say is still written to the log in full, and both can
         // be switched on from the DEBUGGING section of the co-op panel.
@@ -308,6 +315,8 @@ public class Plugin : MelonMod
             typeof(SuppressionSyncPatches),
             typeof(StructureSyncPatches),
             typeof(ObjectiveProgressPatches),
+            typeof(ObjectiveCounterPatch),
+            typeof(LeftBattleCleanup),
             typeof(BugProbePatches), typeof(PerkAttackProbe),
             typeof(FleeSyncPatches),
             typeof(CoverJournalPatches),
@@ -376,7 +385,7 @@ public class Plugin : MelonMod
     // Created at LATE init: Unity's first 'Start' has run by then, which is what
     // BepInEx's AddComponent<T>() waited for.
 #if COOP_DEVTOOLS
-    public override void OnUpdate() { SaveGuard.Check(); GameErrors.Tick(); RigQuiet.Tick(); RigShots.Tick(); MapLab.Tick(); MapCheck.Tick(); RigPhoto.Tick(); RigPhoto.SquadsTick(); }
+    public override void OnUpdate() { SaveGuard.Check(); GameErrors.Tick(); RigQuiet.Tick(); RigShots.Tick(); MapLab.Tick(); LoadoutLab.Tick(); MapCheck.Tick(); RigPhoto.Tick(); RigPhoto.SquadsTick(); }
     public override void OnLateUpdate() => RigPhoto.LateTick();
 #endif
 

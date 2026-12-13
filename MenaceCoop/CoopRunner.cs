@@ -126,7 +126,7 @@ public class CoopRunner : MonoBehaviour
         // console-only exception spiral that presents as a total freeze).
         Replication.TrackBoardActivity();
         try { Replication.EnforceTurnSettings(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] TurnSettings: {e.Message}"); }
-        try { TurnControl.Tick(); UpdatePhaseBanner(); UpdateHoldOverlay(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] TurnControl: {e.Message}"); }
+        try { TurnControl.Tick(); TurnSound.Tick(); UpdatePhaseBanner(); UpdateHoldOverlay(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] TurnControl: {e.Message}"); }
         try { Replication.CatchUpToHostRound(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] CatchUp: {e.Message}"); }
         try { Replication.GuardRoundRunaway(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] Runaway: {e.Message}"); }
         try { Replication.RelayAiTurnEnds(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] AiDone: {e.Message}"); }
@@ -215,6 +215,8 @@ public class CoopRunner : MonoBehaviour
         {
             cfg.Value = !cfg.Value;
             if (b != null) b.text = prefix + (cfg.Value ? "ON" : "OFF");
+            // Saved at once: otherwise only a clean exit writes it, and a crash loses the choice.
+            try { MelonLoader.MelonPreferences.Save(); } catch (Exception e) { Plugin.Logger.LogWarning($"[UI] Could not save the settings: {e.Message}"); }
         });
         return b;
     }
@@ -963,7 +965,7 @@ public class CoopRunner : MonoBehaviour
             // firing constantly during a battle distracting -- turning it off
             // hides the notification only; corrections still happen and are
             // still written to the log.
-            var bannerHeader = new Label("ON-SCREEN BANNERS");
+            var bannerHeader = new Label("BANNERS AND SOUND");
             StyleLabel(bannerHeader);
             bannerHeader.style.unityFontStyleAndWeight = FontStyle.Bold;
             bannerHeader.style.marginTop = new StyleLength(6f);
@@ -973,6 +975,7 @@ public class CoopRunner : MonoBehaviour
             // be able to switch it off from the obvious place. These default OFF
             // for the red and orange ones (see Plugin.Load) -- that is about what
             // a fresh install SHOWS, not about hiding the control.
+            _container.Add(MakeToggle("Sound when it is your turn: ", Plugin.TurnSound));
             _container.Add(MakeToggle("Green turn banner: ", Plugin.ShowPhaseBanner));
             _container.Add(MakeToggle("Orange warning banner: ", Plugin.ShowWarningBanner));
             _container.Add(MakeToggle("Red alert banner: ", Plugin.ShowAlertBanner));

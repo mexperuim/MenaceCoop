@@ -24,12 +24,37 @@ internal static class EquipmentSync
 {
     internal static bool ApplyingRemote;
 
+    // THE EQUIPMENT LIST TRIES ITEMS ON. To tell whether a pick fits the mission's
+    // supplies, the game adds a throwaway copy of every listed item to the owned
+    // items, equips it, adds up the cost, puts the old item back and removes the
+    // copy -- all inside CreateEquipmentAlternativeSlot. Nothing has changed when
+    // it returns, so nothing of it is blocked, relayed or recorded. (Until this
+    // was known the client's add passed and its remove was blocked: the copies
+    // stayed, could be picked, and the host then created a real one.)
+    internal static int Probing;
+
+    // The two items the game itself makes more of when none is free: the basic
+    // infantry weapon and armour (OwnedItems.GetUnusedDefaultItemInstance).
+    internal static bool IsDefaultItem(BaseItemTemplate t)
+    {
+        if (t == null) return false;
+        try
+        {
+            var cfg = StrategyConfig.GetDefault();
+            return cfg != null && (t.name == cfg.DefaultInfantryArmor?.name || t.name == cfg.DefaultInfantryWeapon?.name);
+        }
+        catch { return false; }
+    }
+
+    // Client: may this machine add the item itself?
+    internal static bool MayAddLocally(BaseItemTemplate t) => Probing > 0 || (InOwnLoadoutClick && IsDefaultItem(t));
+
     // Mission prep OR the strategy Squads tab (ArmoryUIScreen). Prep-only missed
     // every loadout change made from Squads (user 2026-10-02: host's CMG50 never
     // reached the guest). Not during a save load: the load's own Equip calls are
     // not edits, and the guest gets the same save anyway.
     private static bool ActiveHost =>
-        CoopNet.Mode == CoopMode.Host && CoopNet.Connected && !ApplyingRemote
+        CoopNet.Mode == CoopMode.Host && CoopNet.Connected && !ApplyingRemote && Probing == 0
         && !SessionSync.RemoteLoadInProgress
         && (SessionSync.HostPrepActive || StrategyMirror.HostInArmory());
 
@@ -81,14 +106,6 @@ internal static class EquipmentSync
     // instance from the owned-items pool (stash) rather than stealing one that
     // is already equipped on another unit. Item.GetID() is a template id, not a
     // per-instance GUID, so GetItemByGuid does NOT work -- enumerate the pool.
-    private static bool IsInAnyUnit(Item item, Il2CppSystem.Collections.Generic.List<BaseUnitLeader> hired)
-    {
-        if (hired == null) return false;
-        for (int i = 0; i < hired.Count; i++)
-            if (hired[i]?.GetItems()?.HasItem(item) == true) return true;
-        return false;
-    }
-
     private static Item FindItem(string id)
     {
         var hired = Hired();
@@ -105,7 +122,7 @@ internal static class EquipmentSync
                     var item = list[i]?.TryCast<Item>();
                     if (item == null || item.GetID() != id) continue;
                     if (anyMatch == null) anyMatch = item;
-                    if (!IsInAnyUnit(item, hired)) return item; // prefer unused
+                    if (item.GetContainer() == null) return item; // prefer unused
                 }
                 if (anyMatch != null) return anyMatch;
             }
@@ -247,18 +264,55 @@ internal static class EquipmentSync
 
     internal static void RecordClientWrite(ItemContainer container, Item item, int index, bool place)
     {
-        if (InClick <= 0 || !ClientInPrep || item == null) return;
+        if (Probing > 0 || InClick <= 0 || !ClientInPrep || item == null) return;
         int idx = ContainerUnitIndex(container);
         var hired = Hired();
         var leader = idx >= 0 && hired != null ? hired[idx] : null;
         if (leader != null && LocalOwns(leader)) _clickOps.Add((idx, item.GetID(), index, place));
     }
 
+    // Client: the number of the newest request per unit. The host answers every
+    // request with what the unit wears; only the answer to the newest one counts,
+    // or a quick second click would be undone by the answer to the first.
+    private static int _requestNo;
+    private static readonly System.Collections.Generic.Dictionary<int, int> _lastSent = new();
+
+    // Client: default items the game made during this click. "Strip" makes a new
+    // carbine BEFORE it frees the one worn, so the change cancels out, the host
+    // makes none, and one is left over here: drop it.
+    private static readonly System.Collections.Generic.List<string> _made = new();
+
+    internal static void NoteMade(BaseItem item)
+    {
+        if (Probing > 0 || !InOwnLoadoutClick) return;
+        var id = item.TryCast<Item>()?.GetID();
+        if (id != null) _made.Add(id);
+    }
+
+    private static void DropSpares(System.Collections.Generic.List<(int idx, string id, int index, bool place)> sent)
+    {
+        if (_made.Count == 0) return;
+        var made = new System.Collections.Generic.List<string>(_made);
+        _made.Clear();
+        foreach (var o in sent) if (o.place) made.Remove(o.id);   // the host makes this one too
+        StrategyMirror.Applying = true;
+        try
+        {
+            foreach (var id in made)
+            {
+                var spare = FreeItem(id);
+                if (spare != null) StrategyState.Get().OwnedItems.RemoveItem(spare.Cast<BaseItem>());
+            }
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[EQUIP] dropping a spare failed: {e.Message}"); }
+        finally { StrategyMirror.Applying = false; }
+    }
+
     // The outermost equipment click finished: send its net effect.
     internal static void EndClick()
     {
         if (InClick > 0) InClick--;
-        if (InClick > 0 || _clickOps.Count == 0) return;
+        if (InClick > 0 || (_clickOps.Count == 0 && _made.Count == 0)) return;
         var ops = new System.Collections.Generic.List<(int idx, string id, int index, bool place)>(_clickOps);
         _clickOps.Clear();
         // A take-off and put-back of the same item on the same unit cancels out.
@@ -266,107 +320,181 @@ internal static class EquipmentSync
             for (int j = i + 1; j < ops.Count; j++)
                 if (ops[i].idx == ops[j].idx && ops[i].id == ops[j].id && ops[i].place != ops[j].place)
                 { ops.RemoveAt(j); ops.RemoveAt(i); i = -1; break; }
-        foreach (var o in ops)
+        DropSpares(ops);
+        // One request per unit: the host does all of it or none of it.
+        foreach (var unit in System.Linq.Enumerable.GroupBy(ops, o => o.idx))
         {
-            CoopNet.Send(new CoopMsg { T = "ireq", MIdx = o.idx, Prm = o.index, SkillId = o.id, Data = o.place ? "place" : "remove" });
-            Plugin.Logger.LogInfo($"[EQUIP] Changed {o.id} ({(o.place ? "equip" : "remove")}) on our unit {o.idx}; sent to the host");
+            var lines = new System.Collections.Generic.List<string>();
+            foreach (var o in unit) lines.Add($"{(o.place ? "place" : "remove")}|{o.index}|{o.id}");
+            _lastSent[unit.Key] = ++_requestNo;
+            CoopNet.Send(new CoopMsg { T = "ireq", MIdx = unit.Key, Prm = _requestNo, Data = string.Join("\n", lines) });
+            Plugin.Logger.LogInfo($"[EQUIP] Changed our unit {unit.Key}; sent to the host: {string.Join(", ", lines)}");
         }
     }
 
     // Host: whose request is being applied right now (its mirror is not echoed back).
     private static int _applyingFor = -1;
 
-    // Host: a player changed one of their units.
+    // Host: a player changed one of their units. A pick is "take the old one off,
+    // put the new one on": if any step fails, the steps before it are undone.
     internal static void HandleRequest(CoopMsg m)
     {
         if (CoopNet.Mode != CoopMode.Host || m.From <= 0) return;
         string why = null;
+        ItemContainer container = null;
+        var undo = new System.Collections.Generic.Stack<Action>();
         _applyingFor = m.From;
         try
         {
             var hired = Hired();
             var leader = hired != null && m.MIdx >= 0 && m.MIdx < hired.Count ? hired[m.MIdx] : null;
-            var container = leader?.GetItems();
+            container = leader?.GetItems();
             if (container == null) why = "that unit is not in the roster";
             else if (!SessionSync.HostPrepActive) why = "loadouts can only be changed during mission planning";
             else if (CoopRunner.PrepSeatOfLeader(leader.Pointer) != m.From) why = "that squad is not assigned to you";
-            else if (m.Data == "place")
-            {
-                var item = FreeItem(m.SkillId, hired) ?? CreateFor(m.SkillId, m.From, hired);
-                if (item == null) why = "none of that item is free -- all are equipped";
-                else if (!container.Equip(item, m.Prm, ItemEquipFlags.None)) why = "the game refused that equipment there";
-            }
             else
-            {
-                var item = container.GetItemByID(m.SkillId);
-                if (item == null) why = "that item is no longer on the unit";
-                else if (!container.Remove(item, ItemEquipFlags.None)) why = "the game refused to remove it";
-            }
+                foreach (var line in (m.Data ?? "").Split('\n'))
+                {
+                    var p = line.Split(new[] { '|' }, 3);
+                    if (p.Length != 3 || !int.TryParse(p[1], out int index)) { why = "unreadable request"; break; }
+                    why = p[0] == "place" ? HostPlace(container, p[2], index, m.From, undo)
+                                          : HostRemove(container, p[2], undo);
+                    if (why != null) break;
+                }
         }
         catch (Exception e) { why = "error: " + e.Message; }
-        finally { _applyingFor = -1; }
+        if (why != null)
+            while (undo.Count > 0)
+                try { undo.Pop()(); } catch (Exception e) { Plugin.Logger.LogWarning($"[EQUIP] undo failed: {e.Message}"); }
+        _applyingFor = -1;
+        string what = (m.Data ?? "").Replace("\n", ", ");
         if (why == null)
-        {
-            Plugin.Logger.LogInfo($"[EQUIP] {Peers.NameOf(m.From)} {(m.Data == "place" ? "equipped" : "removed")} {m.SkillId} on unit {m.MIdx}");
-            RefreshPrepUnitWindow();
-        }
+            Plugin.Logger.LogInfo($"[EQUIP] {Peers.NameOf(m.From)} changed unit {m.MIdx}: {what}");
         else
-        {
-            Plugin.Logger.LogInfo($"[EQUIP] Refused {Peers.NameOf(m.From)}'s change ({m.Data} {m.SkillId} on unit {m.MIdx}): {why}");
-            CoopNet.SendTo(new CoopMsg { T = "irej", Data = why, MIdx = m.MIdx, Prm = m.Prm, SkillId = m.SkillId, Name = m.Data }, m.From);
-        }
+            Plugin.Logger.LogInfo($"[EQUIP] Refused {Peers.NameOf(m.From)}'s change of unit {m.MIdx} ({what}): {why}");
+        string wears = null;
+        try { if (container != null) wears = Loadout(container); }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[EQUIP] reading unit {m.MIdx} failed: {e.Message}"); }
+        CoopNet.SendTo(new CoopMsg { T = "irej", Data = why, MIdx = m.MIdx, Prm = m.Prm, SkillId = wears }, m.From);
+        RefreshPrepUnitWindow();
     }
 
-    // Client: the host refused a change we already made here -- undo it.
+    private static string HostPlace(ItemContainer container, string id, int index, int from, System.Collections.Generic.Stack<Action> undo)
+    {
+        var item = FreeItem(id) ?? CreateDefault(id, from);
+        if (item == null) return "none of that item is free -- all are equipped";
+        // Equip takes off what is in the slot; keep it for the undo.
+        var before = Read(container);
+        if (!container.Equip(item, index, ItemEquipFlags.None)) return "the game refused that equipment there";
+        undo.Push(() =>
+        {
+            container.Remove(item, ItemEquipFlags.None);
+            foreach (var b in before)
+                if (b.item.GetContainer() == null) container.Equip(b.item, b.index, ItemEquipFlags.None);
+        });
+        return null;
+    }
+
+    private static string HostRemove(ItemContainer container, string id, System.Collections.Generic.Stack<Action> undo)
+    {
+        var item = container.GetItemByID(id);
+        if (item == null) return "that item is no longer on the unit";
+        int index = SlotIndex(container, item);
+        if (!container.Remove(item, ItemEquipFlags.None)) return "the game refused to remove it";
+        undo.Push(() => container.Equip(item, index, ItemEquipFlags.None));
+        return null;
+    }
+
+    private static int SlotIndex(ItemContainer container, Item item)
+    {
+        var slot = container.GetAllItemsAtSlotCopy(item.GetTemplate().SlotType);
+        for (int i = 0; slot != null && i < slot.Length; i++)
+            if (slot[i] != null && slot[i].Pointer == item.Pointer) return i;
+        return 0;
+    }
+
+    // What a unit wears: every item once, with its place in its slot.
+    private static System.Collections.Generic.List<(Item item, int index)> Read(ItemContainer container)
+    {
+        var result = new System.Collections.Generic.List<(Item item, int index)>();
+        var seen = new System.Collections.Generic.HashSet<IntPtr>();
+        var all = container.GetAllItems();
+        for (int i = 0; all != null && i < all.Count; i++)
+            if (all[i] != null && seen.Add(all[i].Pointer)) result.Add((all[i], SlotIndex(container, all[i])));
+        return result;
+    }
+
+    private static string Loadout(ItemContainer container)
+    {
+        var lines = new System.Collections.Generic.List<string>();
+        foreach (var r in Read(container)) lines.Add($"{r.index}|{r.item.GetID()}");
+        return string.Join("\n", lines);
+    }
+
+    // Client: the host's answer to our change: why not (Data, null = done) and
+    // what the unit wears now. Make ours the same.
     internal static void HandleRefusal(CoopMsg m)
     {
-        CoopNet.Status = "Loadout change refused: " + (m.Data ?? "");
-        Plugin.Logger.LogInfo($"[EQUIP] Host refused our change ({m.Name} {m.SkillId} on unit {m.MIdx}): {m.Data} -- undoing it");
+        if (CoopNet.Mode != CoopMode.Guest) return;
+        if (m.Data != null)
+        {
+            CoopNet.Status = "Loadout change refused: " + m.Data;
+            Plugin.Logger.LogInfo($"[EQUIP] Host refused our change of unit {m.MIdx}: {m.Data} -- back to the host's loadout");
+        }
+        if (m.SkillId == null || !_lastSent.TryGetValue(m.MIdx, out int last) || last != m.Prm) return;
+        bool changed = false;
         try
         {
             var hired = Hired();
             var container = hired != null && m.MIdx >= 0 && m.MIdx < hired.Count ? hired[m.MIdx]?.GetItems() : null;
-            if (container != null)
+            if (container == null) return;
+            var want = new System.Collections.Generic.List<string>(
+                m.SkillId.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries));
+            ApplyingRemote = true;
+            try
             {
-                ApplyingRemote = true;
-                try
+                foreach (var r in Read(container))
+                    if (!want.Remove($"{r.index}|{r.item.GetID()}")) { container.Remove(r.item, ItemEquipFlags.None); changed = true; }
+                foreach (var w in want)
                 {
-                    if (m.Name == "place") { var it = container.GetItemByID(m.SkillId); if (it != null) container.Remove(it, ItemEquipFlags.None); }
-                    else { var it = FindItem(m.SkillId); if (it != null) container.Equip(it, m.Prm, ItemEquipFlags.None); }
+                    changed = true;
+                    var p = w.Split(new[] { '|' }, 2);
+                    var item = FreeItem(p[1]);
+                    if (item == null || !container.Equip(item, int.Parse(p[0]), ItemEquipFlags.None))
+                        Plugin.Logger.LogWarning($"[EQUIP] could not put {p[1]} on unit {m.MIdx} (next sync heals)");
                 }
-                finally { ApplyingRemote = false; }
             }
+            finally { ApplyingRemote = false; }
         }
-        catch (Exception e) { Plugin.Logger.LogWarning($"[EQUIP] undo failed: {e.Message}"); }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[EQUIP] taking over the host's loadout failed: {e.Message}"); }
+        if (!changed) return;   // redrawing would close an open list
+        Plugin.Logger.LogInfo($"[EQUIP] Unit {m.MIdx} now wears what the host has: {m.SkillId.Replace("\n", ", ")}");
         RefreshPrepUnitWindow();
     }
 
-    // The player's pick made a NEW copy on its machine (the game creates one for
-    // a supply-cost item -- hand test 2026-10-02: blocked, then Equip threw).
-    // Make the host's copy without the usual relay, and tell every OTHER client
-    // to make theirs; the requester already has one.
-    private static Item CreateFor(string id, int requester, Il2CppSystem.Collections.Generic.List<BaseUnitLeader> hired)
+    // No free copy: the game makes another one for the default weapon and armour
+    // only, and so do we. Anything else would be a duplicate in the campaign.
+    // Made without the usual relay: every OTHER client is told to make its own;
+    // the player who asked already has one.
+    private static Item CreateDefault(string id, int requester)
     {
-        try
-        {
-            var strat = StrategyState.Get();
-            var tmpl = strat == null ? null : StrategyMirror.FindTemplate(strat, id);
-            if (tmpl == null) return null;
-            StrategyMirror.Applying = true;
-            try { strat.OwnedItems.AddItem(tmpl, false, false); }
-            finally { StrategyMirror.Applying = false; }
-            foreach (int seat in Peers.SessionSeats())
-                if (seat != Peers.HostSeat && seat != requester)
-                    CoopNet.SendTo(new CoopMsg { T = "sitem", Prm = 0, SkillId = id }, seat);
-            Plugin.Logger.LogInfo($"[EQUIP] Created a copy of {id} for {Peers.NameOf(requester)}'s pick");
-            return FreeItem(id, hired);
-        }
-        catch (Exception e) { Plugin.Logger.LogWarning($"[EQUIP] could not create {id}: {e.Message}"); return null; }
+        var strat = StrategyState.Get();
+        var tmpl = strat == null ? null : StrategyMirror.FindTemplate(strat, id);
+        if (!IsDefaultItem(tmpl)) return null;
+        BaseItem made;
+        StrategyMirror.Applying = true;
+        try { made = strat.OwnedItems.AddItem(tmpl, false, false); }
+        finally { StrategyMirror.Applying = false; }
+        foreach (int seat in Peers.SessionSeats())
+            if (seat != Peers.HostSeat && seat != requester)
+                CoopNet.SendTo(new CoopMsg { T = "sitem", Prm = 0, SkillId = id }, seat);
+        Plugin.Logger.LogInfo($"[EQUIP] Made another {id} for {Peers.NameOf(requester)} (default item)");
+        return made?.TryCast<Item>();
     }
 
     // An UNUSED instance only: never take an item off another unit (it may be
-    // someone else's squad).
-    private static Item FreeItem(string id, Il2CppSystem.Collections.Generic.List<BaseUnitLeader> hired)
+    // someone else's squad). In no container at all = unused, the game's own rule.
+    private static Item FreeItem(string id)
     {
         var owned = StrategyState.Get()?.OwnedItems;
         if (owned == null) return null;
@@ -375,7 +503,7 @@ internal static class EquipmentSync
         for (int i = 0; i < list.Count; i++)
         {
             var item = list[i]?.TryCast<Item>();
-            if (item != null && item.GetID() == id && !IsInAnyUnit(item, hired)) return item;
+            if (item != null && item.GetID() == id && item.GetContainer() == null) return item;
         }
         return null;
     }
@@ -446,6 +574,15 @@ internal static class EquipmentPatches
         }
         return false;
     }
+
+    [HarmonyPatch(typeof(UnitWindowEquipment), nameof(UnitWindowEquipment.CreateEquipmentAlternativeSlot))]
+    [HarmonyPrefix]
+    private static void BeginProbe() => EquipmentSync.Probing++;
+
+    // Runs even when the original throws.
+    [HarmonyPatch(typeof(UnitWindowEquipment), nameof(UnitWindowEquipment.CreateEquipmentAlternativeSlot))]
+    [HarmonyFinalizer]
+    private static void EndProbe() { if (EquipmentSync.Probing > 0) EquipmentSync.Probing--; }
 
     [HarmonyPatch(typeof(UnitWindowEquipment), nameof(UnitWindowEquipment.OnEquipmentSlotLeftClick))]
     [HarmonyPrefix]

@@ -414,8 +414,8 @@ internal static class StrategyMirror
 
     // ---- host -> guest sends ---------------------------------------------
 
-    internal static void SendVar(int var, int value, bool absolute)
-        => CoopNet.Send(new CoopMsg { T = "svar", Prm = var, Seed = value, MIdx = absolute ? 1 : 0 });
+    internal static void SendVar(StrategyVars var, int value)
+        => CoopNet.Send(new CoopMsg { T = "svar", Prm = (int)var, Seed = value });
 
     // Prm codes for "sitem": 0 owned-add, 1 owned-remove, 2 market-add, 3 market-remove
     internal static void SendItem(int op, string templateName)
@@ -542,8 +542,7 @@ internal static class StrategyMirror
             var v = (StrategyVars)m.Prm;
             // invokeEvent: true so the game's own listeners (top bar, screens)
             // refresh; notifications: false to avoid double popups.
-            if (m.MIdx == 1) strat.SetVar(v, m.Seed, false, true, false);
-            else strat.ChangeVar(v, m.Seed, false, true, false);
+            strat.SetVar(v, m.Seed, false, true, false);
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[STRAT] var apply failed: {e.Message}"); }
         finally { Applying = false; }
@@ -567,7 +566,8 @@ internal static class StrategyMirror
             {
                 case 0:   // owned-add (host bought / gained an item)
                 {
-                    var tmpl = FindTemplate(strat, m.SkillId);
+                    var tmpl = FindTemplate(strat, m.SkillId)
+                               ?? FindInGameData<BaseItemTemplate>(m.SkillId);   // a reward nobody owned before
                     if (tmpl != null) strat.OwnedItems.AddItem(tmpl, false, false);
                     else Plugin.Logger.LogWarning($"[STRAT] owned-add: template '{m.SkillId}' not found (next sync heals)");
                     break;
@@ -598,6 +598,27 @@ internal static class StrategyMirror
             }
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[STRAT] item apply failed: {e.Message}"); }
+        finally { Applying = false; }
+        RefreshOpenScreens();
+    }
+
+    // The host's dossier (or an event) made a leader available for hire.
+    internal static void HandleHirable(CoopMsg m)
+    {
+        if (CoopNet.Mode != CoopMode.Guest || !Active()) return;
+        var roster = StrategyState.Get()?.Roster;
+        if (roster == null) return;
+        Applying = true;
+        try
+        {
+            var tmpl = FindInGameData<UnitLeaderTemplate>(m.SkillId);
+            if (tmpl == null) { Plugin.Logger.LogWarning($"[STRAT] hirable leader '{m.SkillId}' not found (next sync heals)"); return; }
+            roster.GetLeaderByTemplate(tmpl, out var status);
+            if (status != UnitLeaderStatus.Unknown) return;   // already there
+            roster.AddHirableLeader(tmpl);
+            Plugin.Logger.LogInfo($"[STRAT] New leader for hire from the host: {m.SkillId}");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[STRAT] hirable leader failed: {e.Message}"); }
         finally { Applying = false; }
         RefreshOpenScreens();
     }
@@ -716,6 +737,23 @@ internal static class StrategyMirror
         return null;
     }
 
+    // Everything the game knows of this kind, owned or not (other mods' items
+    // too, once registered). The loader builds its table on the first call.
+    private static T FindInGameData<T>(string name) where T : Menace.Tools.DataTemplate
+    {
+        try
+        {
+            Menace.Tools.DataTemplateLoader.GetAll<T>();
+            var arrays = Menace.Tools.DataTemplateLoader.GetSingleton()?.m_TemplateArrays;
+            var key = Il2CppInterop.Runtime.Il2CppType.Of<T>();
+            if (arrays == null || !arrays.ContainsKey(key)) return null;
+            foreach (var t in arrays[key])
+                if (t != null && t.name == name) return t.TryCast<T>();
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[STRAT] game data lookup of '{name}' failed: {e.Message}"); }
+        return null;
+    }
+
     private static BaseItem FindOwnedItem(StrategyState strat, string name)
     {
         try
@@ -777,9 +815,6 @@ internal static class StrategyMirror
     {
         if (CoopNet.Mode != CoopMode.Guest || !Active()) return false;
         if (Applying || SessionSync.RemoteLoadInProgress) return false;
-        // A player equipping its OWN squad may create the item copy the game
-        // makes for that pick; the host makes the matching one (EquipmentSync).
-        if (what == "item add" && EquipmentSync.InOwnLoadoutClick) return false;
         if (UnityEngine.Time.realtimeSinceStartup - _lastBlockLogAt > 3f)
         {
             _lastBlockLogAt = UnityEngine.Time.realtimeSinceStartup;
@@ -818,13 +853,8 @@ internal static class StrategyMirrorPatches
     [HarmonyPrefix]
     private static bool GateChangeVar() => !StrategyMirror.BlockGuestMutation("var change");
 
-    [HarmonyPatch(typeof(StrategyState), nameof(StrategyState.ChangeVar))]
-    [HarmonyPostfix]
-    private static void MirrorChangeVar(StrategyVars _var, int _change)
-    {
-        if (!VarRelayAllowed()) return;
-        StrategyMirror.SendVar((int)_var, _change, absolute: false);
-    }
+    // ChangeVar is not relayed: it calls SetVar, which is. Relaying both gave the
+    // guest the new total AND the change on top (7 points became 14, rig 2026-12-13).
 
     [HarmonyPatch(typeof(StrategyState), nameof(StrategyState.SetVar))]
     [HarmonyPrefix]
@@ -832,53 +862,59 @@ internal static class StrategyMirrorPatches
 
     [HarmonyPatch(typeof(StrategyState), nameof(StrategyState.SetVar))]
     [HarmonyPostfix]
-    private static void MirrorSetVar(StrategyVars _var, int _rawValue)
+    private static void MirrorSetVar(StrategyState __instance, StrategyVars _var, int _rawValue)
     {
         if (!VarRelayAllowed()) return;
-        StrategyMirror.SendVar((int)_var, _rawValue, absolute: true);
+        StrategyMirror.SendVar(_var, _rawValue);
+        // SetVar counts these up itself, without another SetVar.
+        var total = _var == StrategyVars.PromotionPoints ? StrategyVars.PromotionPointsEarned
+                  : _var == StrategyVars.OciComponents ? StrategyVars.OciComponentsEarned : _var;
+        if (total != _var) StrategyMirror.SendVar(total, __instance.GetVarRaw(total));
     }
 
     // ---- owned items ------------------------------------------------------
-    // AddItem has two overloads and one may call the other -- the outer-call
-    // flag prevents a double relay.
-    private static bool _inOuterAdd;
+    // The big AddItem picks an item and hands it to the small one, so only the
+    // small one relays. Vouchers, dossiers and blueprint vouchers are used up
+    // inside it and it returns null: those are NOT relayed, because what they
+    // gave (points, a blueprint, a leader) is relayed on its own. Relaying both
+    // would pay the guest twice.
 
     [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.AddItem),
         typeof(AddItemType), typeof(BaseItemTemplate), typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<BaseItemTemplate>), typeof(RewardTableTemplate), typeof(float), typeof(bool), typeof(bool))]
     [HarmonyPrefix]
-    private static bool GateAddItemBig() { if (StrategyMirror.BlockGuestMutation("item add")) return false; _inOuterAdd = true; return true; }
+    private static bool GateAddItemBig() => !StrategyMirror.BlockGuestMutation("item add");
 
-    [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.AddItem),
-        typeof(AddItemType), typeof(BaseItemTemplate), typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<BaseItemTemplate>), typeof(RewardTableTemplate), typeof(float), typeof(bool), typeof(bool))]
+    [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.AddItem), typeof(BaseItemTemplate), typeof(bool), typeof(bool))]
+    [HarmonyPrefix]
+    private static bool GateAddItem(BaseItemTemplate _itemTemplate)
+        => EquipmentSync.MayAddLocally(_itemTemplate) || !StrategyMirror.BlockGuestMutation("item add");
+
+    [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.AddItem), typeof(BaseItemTemplate), typeof(bool), typeof(bool))]
     [HarmonyPostfix]
-    private static void MirrorAddItemBig(BaseItem __result)
+    private static void MirrorAddItem(BaseItemTemplate _itemTemplate, BaseItem __result)
     {
-        _inOuterAdd = false;
-        if (!HostSending() || __result == null) return;
-        StrategyMirror.SendItem(0, TmplName(__result));
+        if (__result != null) EquipmentSync.NoteMade(__result);
+        if (EquipmentSync.Probing > 0 || !HostSending() || _itemTemplate == null || __result == null) return;
+        StrategyMirror.SendItem(0, _itemTemplate.name);
     }
 
-    [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.AddItem), typeof(BaseItemTemplate), typeof(bool), typeof(bool))]
-    [HarmonyPrefix]
-    private static bool GateAddItem() => !StrategyMirror.BlockGuestMutation("item add");
-
-    [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.AddItem), typeof(BaseItemTemplate), typeof(bool), typeof(bool))]
+    [HarmonyPatch(typeof(Roster), nameof(Roster.AddHirableLeader))]
     [HarmonyPostfix]
-    private static void MirrorAddItem(BaseItemTemplate _itemTemplate)
+    private static void MirrorHirableLeader(UnitLeaderTemplate _leaderTemplate)
     {
-        if (_inOuterAdd || !HostSending() || _itemTemplate == null) return;
-        StrategyMirror.SendItem(0, _itemTemplate.name);
+        if (!HostSending() || _leaderTemplate == null) return;
+        CoopNet.Send(new CoopMsg { T = "slead", SkillId = _leaderTemplate.name });
     }
 
     [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.RemoveItem), typeof(BaseItem))]
     [HarmonyPrefix]
-    private static bool GateRemoveItem() => !StrategyMirror.BlockGuestMutation("item remove");
+    private static bool GateRemoveItem() => EquipmentSync.Probing > 0 || !StrategyMirror.BlockGuestMutation("item remove");
 
     [HarmonyPatch(typeof(OwnedItems), nameof(OwnedItems.RemoveItem), typeof(BaseItem))]
     [HarmonyPostfix]
     private static void MirrorRemoveItem(BaseItem _item, bool __result)
     {
-        if (!HostSending() || !__result || _item == null) return;
+        if (EquipmentSync.Probing > 0 || !HostSending() || !__result || _item == null) return;
         StrategyMirror.SendItem(1, TmplName(_item));
     }
 
