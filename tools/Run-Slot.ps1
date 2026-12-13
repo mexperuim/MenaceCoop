@@ -2,8 +2,10 @@
    -Mode loop : missions in a row from coop_start, each left after round 2 (#107)
    -Mode evac : the evac mission of coop_mid played until every squad is lost (#106, #105)
    -Mode loadout : both players change equipment at once, the host is paid and buys (#109, #108); ends before the battle (LoadoutLab.cs)
+   -Release <zip> : the exact DLL out of a release zip, beside tools\RigGuard (the release has no save guard of its own).
+                    The rigs get their own DLL back afterwards.
    Logs: _runs\<mode>-<stamp>\. Closes only MenaceM1/M2. Exit 2 = closed by the yield tool: start it again. #>
-param([ValidateSet("loop", "evac", "loadout")][string]$Mode = "loop", [int]$Missions = 3, [int]$Minutes = 10)
+param([ValidateSet("loop", "evac", "loadout")][string]$Mode = "loop", [int]$Missions = 3, [int]$Minutes = 10, [string]$Release = "")
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\RigPaths.ps1"
 . "$GameDir\_Tools\RigGraphics\RigGraphics.ps1"
@@ -18,6 +20,15 @@ if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is no
 Remove-Item "$env:TEMP\coop_loadlab.txt" -ErrorAction SilentlyContinue
 $save = if ($Mode -ne "evac") { "coop_start" } else { "coop_mid" }
 Assert-CurrentSave "$repo\testsave\$save.save" $rigs[0]
+$relDll = ""; $relMd5 = ""
+if ($Release) {
+    $relDir = "$env:TEMP\coop_release_$(Get-Random)"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $Release).Path, $relDir)
+    $relDll = "$relDir\MenaceCoop.dll"; $relMd5 = (Get-FileHash -LiteralPath $relDll -Algorithm MD5).Hash
+    & (Get-Dotnet) build "$PSScriptRoot\RigGuard\RigGuard.csproj" -c Release -v q -p:GameDir="$GameDir" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "RigGuard does not compile: no save guard, no run" }
+}
 $settings = Get-SharedSettings; $saves = Get-Saves
 $out = "$repo\_runs\$Mode-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
 $yield = "$out\yield.log"; $why = "time is up"; $code = 0; $card = ""
@@ -34,6 +45,11 @@ try {
         Install-RigGraphics $r low
         Copy-Item "$repo\testsave\$save.save" "$r\UserData\coop_test.save" -Force
         Clear-RigSaves $r; Clear-RigLog $r
+        if ($relDll) {
+            Copy-Item "$r\Mods\MenaceCoop.dll" "$out\own-$(Split-Path $r -Leaf).dll"
+            Copy-Item "$PSScriptRoot\RigGuard\bin\Release\CoopRigGuard.dll" "$r\Mods\" -Force
+            Copy-Item $relDll "$r\Mods\MenaceCoop.dll" -Force
+        }
     }
     $run = New-RunId
     $common = @(Get-RigGraphicsArgs low) + @("-coop_run", $run, "-coop_players", "2", "-coop_port", "7788", "-coop_password", "rig-test-password")
@@ -66,6 +82,12 @@ finally {
         $log = "$($rigs[$i])\MelonLoader\Latest.log"
         if (Test-Path $log) { Copy-Item $log "$out\m$($i+1).log"; "M$($i+1) graphics: '$(Test-RigGraphicsLog $log low)'" }
         Install-RigGraphics $rigs[$i] off
+        $own = "$out\own-$(Split-Path $rigs[$i] -Leaf).dll"
+        if ($relDll -and (Test-Path $own)) {
+            $ran = (Get-FileHash "$($rigs[$i])\Mods\MenaceCoop.dll" -Algorithm MD5).Hash
+            "M$($i+1) ran MenaceCoop.dll $ran$(if ($ran -ne $relMd5) { '  NOT THE RELEASE DLL' })"
+            Copy-Item $own "$($rigs[$i])\Mods\MenaceCoop.dll" -Force; Remove-Item $own, "$($rigs[$i])\Mods\CoopRigGuard.dll" -Force -ErrorAction SilentlyContinue
+        }
     }
     $d = Compare-SharedSettings $settings (Get-SharedSettings); if (@($d.Bad).Count) { "SHARED SETTINGS CHANGED:"; $d.Bad }
     $after = Get-Saves
