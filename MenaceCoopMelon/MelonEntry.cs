@@ -308,6 +308,8 @@ public class Plugin : MelonMod
             typeof(SuppressionSyncPatches),
             typeof(StructureSyncPatches),
             typeof(ObjectiveProgressPatches),
+            typeof(ObjectiveCounterPatch),
+            typeof(LeftBattleCleanup),
             typeof(BugProbePatches), typeof(PerkAttackProbe),
             typeof(FleeSyncPatches),
             typeof(CoverJournalPatches),
