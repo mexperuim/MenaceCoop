@@ -58,6 +58,13 @@ internal static class SteamLobby
     private const float CallTimeout = 20f;
 
     internal static bool HostingLobby => _lobby != 0 && _state == State.Hosting;
+    // Host: is this player in our lobby right now, and what are they called?
+    internal static bool IsMember(ulong id) => _members.Contains(id) || (CoopNet.SteamSelfTest && HostingLobby);
+    internal static string NameOf(ulong id)
+    {
+        try { string n = Steamworks.SteamFriends.GetFriendPersonaName(new Steamworks.CSteamID(id)); if (!string.IsNullOrEmpty(n)) return $"'{n}'"; } catch { }
+        return "the player";
+    }
     internal static bool Busy => _state == State.Creating || _state == State.Joining;
 
     private static float Now => UnityEngine.Time.realtimeSinceStartup;
@@ -547,7 +554,37 @@ internal static class SteamLobby
         return;         // compiled out of release builds, like the other dev tools
 #else
         ProbeTickDev();
+        AutoSelfTestTick();
 #endif
+    }
+
+    // DEV: the one-account test without hands (-coop_steamself host|guest).
+    internal static string AutoSelfTest;
+    internal static float DropLinkAfter;        // host: seconds after the player got a seat
+    private static bool _autoDone, _dropDone;
+    private static float _seatedAt;
+
+    private static void AutoSelfTestTick()
+    {
+        if (AutoSelfTest == null || Self() == 0 || !CoopRunner.TitleScreenUp()) return;
+        bool host = AutoSelfTest == "host";
+        if (!_autoDone)
+        {
+            ulong lobby = host ? 0 : SelfTestLobby();
+            if (!host && lobby == 0) return;                    // the host's window is not there yet
+            _autoDone = true;
+            if (host) { CoopNet.StartSteam(CoopMode.Host, new List<ulong>()); HostCreate(); }
+            else Join(lobby, "automatic self test");
+            return;
+        }
+        if (!host || DropLinkAfter <= 0f || _dropDone) return;
+        var seats = HostLinks.Seats();
+        if (seats.Count == 0) { _seatedAt = 0f; return; }
+        if (_seatedAt == 0f) { _seatedAt = Now; return; }
+        if (Now - _seatedAt < DropLinkAfter) return;
+        _dropDone = true;
+        Plugin.Logger.LogWarning("[DEVTOOLS] dropping the player's Steam link now; they are not told");
+        HostLinks.DropSteam(HostLinks.BySeat(seats[0]));
     }
 
     private static void ProbeTickDev()

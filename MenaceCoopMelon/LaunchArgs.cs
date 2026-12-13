@@ -32,6 +32,10 @@ namespace MenaceCoop;
 //   -coop_sound                 keep the rig's sound (dev builds mute it)
 //   -coop_photo                 page photos, the same moment on both screens (dev builds; RigPhoto.cs)
 //   -coop_shots                 pictures of every screen and round (dev builds; RigShots.cs)
+//   -coop_steamself host|guest  connect M1 and M2 over real Steam P2P on one account, no hands (dev builds)
+//   -coop_uptime DAYS           pretend Windows has been up this much longer (dev builds; Steam handshake clock)
+//   -coop_losehello             host: our pings and first hello never arrive (dev builds)
+//   -coop_droplink SECONDS      host: lose the player's link once, without the player noticing (dev builds)
 //   -coop_run ID                tag for this start, repeated in the [SAVEGUARD] OK line
 //
 // DEV RIGS ONLY: ignored unless the _CoopModDev marker sits beside the game
@@ -134,6 +138,30 @@ internal static class LaunchArgs
                     if (next != null) SaveGuard.RunId = next;
 #endif
                     if (next != null) i++;
+                    break;
+                case "-coop_steamself":
+#if COOP_DEVTOOLS
+                    Plugin.ModeSetting.Value = "Off"; Plugin.SteamSelfTest.Value = true;
+                    SteamLobby.AutoSelfTest = next ?? "host"; Note("[DEVTOOLS] Steam self test, " + SteamLobby.AutoSelfTest);
+#endif
+                    if (next != null) i++;
+                    break;
+                case "-coop_uptime":
+#if COOP_DEVTOOLS
+                    if (double.TryParse(next, out double days)) { CoopNet.DevUptimeMs = (long)(days * 86400000.0); Note("[DEVTOOLS] uptime + " + next + " days"); }
+#endif
+                    if (next != null) i++;
+                    break;
+                case "-coop_droplink":
+#if COOP_DEVTOOLS
+                    if (float.TryParse(next, out float dropAt)) { SteamLobby.DropLinkAfter = dropAt; Note("[DEVTOOLS] link dropped after " + next + " s"); }
+#endif
+                    if (next != null) i++;
+                    break;
+                case "-coop_losehello":
+#if COOP_DEVTOOLS
+                    CoopNet.DevLoseHello = true; Note("[DEVTOOLS] the host's pings and first hello are lost");
+#endif
                     break;
                 case "-coop_loadtest":
                     UiAutopilot.LoadPinnedAtTitle = true; Note("load the test save"); break;
