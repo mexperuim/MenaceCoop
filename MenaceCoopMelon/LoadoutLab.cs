@@ -17,7 +17,8 @@ namespace MenaceCoop;
 // rig only: -coop_loadouts on both games of one PC. On the prep screen the guest uses
 // the game's own click handlers on its squads: opens every equipment list, picks an
 // item, then both players take the LAST free copy of one item at the same moment, then
-// the guest strips a squad. After each step both log what is owned and who wears what:
+// the guest strips a squad. Then the host is paid and buys (nobody owned it before, voucher,
+// dossier, blueprint), as the game does it. After each step both log what is owned and who wears what:
 // [LOADLAB] lines with the same step must be equal on both sides, and the totals may
 // only grow by the game's default weapon and armour.
 // The two games talk through a file in the temp folder; host and guest share a clock.
@@ -34,9 +35,9 @@ internal static class LoadoutLab
     internal static bool Hold()
     {
         if (!On || _done) return false;
-        if (_holdUntil == 0f) _holdUntil = Time.realtimeSinceStartup + 180f;
+        if (_holdUntil == 0f) _holdUntil = Time.realtimeSinceStartup + 360f;
         if (Time.realtimeSinceStartup < _holdUntil) return true;
-        Say("FAILED: no end from the guest in 180 s"); _done = true;
+        Say("FAILED: no end from the guest in 360 s"); _done = true;
         return false;
     }
 
@@ -73,6 +74,69 @@ internal static class LoadoutLab
         return result;
     }
 
+    private static BaseItemTemplate Kind(BaseItem i) => i?.m_Template;
+
+    private static List<BaseItem> Market()
+    {
+        var result = new List<BaseItem>();
+        var stacks = Il2CppMenace.States.StrategyState.Get().BlackMarket?.m_ItemStacks;
+        for (int i = 0; stacks != null && i < stacks.Count; i++)
+            for (int k = 0; stacks[i]?.m_Instances != null && k < stacks[i].m_Instances.Count; k++) result.Add(stacks[i].m_Instances[k]);
+        return result;
+    }
+
+    private static List<T> All<T>() where T : Il2CppMenace.Tools.DataTemplate
+    {
+        Il2CppMenace.Tools.DataTemplateLoader.GetAll<T>();
+        return Resources.FindObjectsOfTypeAll<T>().Where(t => t != null).OrderBy(t => t.name, StringComparer.Ordinal).ToList();
+    }
+
+    // What the host is paid or buys, through the same calls the game uses.
+    private static readonly string[] Pays = { "newitem", "missionreward", "voucher", "dossier", "blueprint", "points", "buyitem", "buyvoucher" };
+
+    private static void Pay(string kind)
+    {
+        var state = Il2CppMenace.States.StrategyState.Get(); var owned = state.OwnedItems;
+        // Nobody owns it, nobody sells it: the guest can only know it from the game's data.
+        BaseItemTemplate Fresh() => All<AccessoryTemplate>().First(t => owned.GetInstanceCount(t) == 0 && !state.BlackMarket.ContainsItem(t));
+        // A dossier that still has somebody to unlock, a blueprint voucher that still has a blueprint.
+        bool HasLeader(DossierItemTemplate d) => d.m_UnlockedLeaders != null && d.m_UnlockedLeaders.Any(l =>
+        { if (l == null) return false; state.Roster.GetLeaderByTemplate(l, out var st); return st == UnitLeaderStatus.Unknown; });
+        bool HasPlan(BlueprintVoucherTemplate b) => b.m_UnlockedBlueprints != null && b.m_UnlockedBlueprints.Any(x => x != null && owned.GetInstanceCount(x) == 0);
+        BaseItemTemplate t = kind switch
+        {
+            "voucher" or "buyvoucher" => All<VoucherTemplate>().First(v => v.VoucherChange > 0),
+            "dossier" => All<DossierItemTemplate>().First(HasLeader),
+            "blueprint" => All<BlueprintVoucherTemplate>().First(HasPlan),
+            "points" => null,
+            "buyitem" => Market().Select(Kind).FirstOrDefault(x => x != null && owned.GetInstanceCount(x) == 0 && x.TryCast<ItemTemplate>() != null),
+            _ => Fresh(),
+        };
+        if (kind == "points") { state.ChangeVar(StrategyVars.PromotionPoints, 7); Say("host: pay points +7"); return; }
+        if (t == null) { Say($"host: pay {kind}: SKIPPED, the market has none"); return; }
+        Say($"host: pay {kind}: {t.name}");
+        if (kind.StartsWith("buy"))
+        {
+            if (kind == "buyvoucher" && !state.BlackMarket.ContainsItem(t)) state.BlackMarket.AddItem(t.CreateItem(BaseItemTemplate.CreateGuid()));
+            var item = Market().First(i => Kind(i)?.name == t.name);
+            state.BlackMarket.RemoveItem(item);          // BlackMarketUIScreen does these two
+            owned.AddItem(t, false, true);
+        }
+        else if (kind == "missionreward")
+            owned.AddItem((AddItemType)0, t, new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<BaseItemTemplate>(new[] { t }), null, 1f, false, true);
+        else owned.AddItem(t, false, true);
+    }
+
+    // Owned things that are no equipment: blueprints, materials.
+    private static IEnumerable<string> Others()
+    {
+        var list = new Il2CppSystem.Collections.Generic.List<BaseItem>();
+        Il2CppMenace.States.StrategyState.Get().OwnedItems.GetInstances(list);
+        var names = new List<string>();
+        for (int i = 0; i < list.Count; i++) if (list[i] != null && list[i].TryCast<Item>() == null) names.Add(Kind(list[i])?.name ?? "?");
+        return names.GroupBy(n => n).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Key}={g.Count()}");
+    }
+
     private static List<BaseUnitLeader> Units()
     {
         var result = new List<BaseUnitLeader>();
@@ -97,6 +161,13 @@ internal static class LoadoutLab
                 lines.Add($"{n++}:{string.Join(",", ids)}");
             }
             Say($"units {step}: " + string.Join(" ", lines));
+            var state = Il2CppMenace.States.StrategyState.Get();
+            var hire = new List<string>(); var h = state.Roster.m_HirableLeaders;
+            for (int i = 0; h != null && i < h.Count; i++) if (h[i] != null) hire.Add(h[i].name);
+            hire.Sort(StringComparer.Ordinal);
+            Say($"state {step}: vars {string.Join(",", Enumerable.Range(0, (int)StrategyVars.Last + 1).Select(v => state.GetVarRaw((StrategyVars)v)))}"
+                + $" | other {string.Join(",", Others())}"
+                + $" | hire {string.Join(",", hire)} | market {string.Join(",", Market().Select(i => Kind(i)?.name ?? "?").OrderBy(x => x, StringComparer.Ordinal))}");
         }
         catch (Exception e) { Say($"FAILED: census {step}: {e.Message}"); }
     }
@@ -211,6 +282,7 @@ internal static class LoadoutLab
             yield return new WaitForSeconds(0.2f);
         }
         yield return Step("strip");
+        foreach (var kind in Pays) { Tell("pay|" + kind); yield return Step("pay-" + kind); }
         Say("guest: DONE");
         Tell("done");
     }
@@ -226,6 +298,7 @@ internal static class LoadoutLab
                 var p = all[read].Split('|');
                 if (p[0] == "census") Census(p[1]);
                 else if (p[0] == "done") { _done = true; Say("host: DONE"); }
+                else if (p[0] == "pay") Try("pay " + p[1], () => Pay(p[1]));
                 else if (p[0] == "race")
                 {
                     var at = new DateTime(long.Parse(p[2]), DateTimeKind.Utc);
