@@ -547,18 +547,24 @@ internal static class ContainerSync
         var tiles = new System.Collections.Generic.List<Tile>();
         try
         {
-            var ct = container.TryCast<Actor>()?.GetLastTile()?.GetTilePos();
+            // A BUILDING is no Actor (#71): its crew had only the host's tile to go to,
+            // and when that was another building the engine refused, so the crew stayed
+            // in the wrong one. Buildings cover several tiles: look up to 3 out.
+            bool building = container.TryCast<Actor>() == null;
+            int reach = building ? 3 : 1;
+            var ct = (building ? passenger.GetLastTile() : container.TryCast<Actor>().GetLastTile())?.GetTilePos();
             if (ct != null)
             {
                 var wp = want?.GetTilePos();
                 if (wp != null && Math.Abs(wp.Value.x - ct.Value.x) <= 1 && Math.Abs(wp.Value.y - ct.Value.y) <= 1) tiles.Add(want);
-                for (int dx = -1; dx <= 1; dx++)
-                    for (int dy = -1; dy <= 1; dy++)
-                    {
-                        if (dx == 0 && dy == 0) continue;
-                        var t = Replication.GetTileAt(ct.Value.x + dx, ct.Value.y + dy);
-                        if (Replication.TileFree(t)) tiles.Add(t);
-                    }
+                for (int ring = 1; ring <= reach; ring++)
+                    for (int dx = -ring; dx <= ring; dx++)
+                        for (int dy = -ring; dy <= ring; dy++)
+                        {
+                            if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != ring) continue;
+                            var t = Replication.GetTileAt(ct.Value.x + dx, ct.Value.y + dy);
+                            if (Replication.TileFree(t)) tiles.Add(t);
+                        }
             }
         }
         catch { }

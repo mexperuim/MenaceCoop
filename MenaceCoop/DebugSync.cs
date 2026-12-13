@@ -1211,8 +1211,10 @@ internal static class DebugSync
     {
         int r;
         try { r = tm.GetRound(); } catch { return; }
-        if ((r != 3 && r != 6) || r == _proutRound || !OurPlayerPhase(tm)) return;
-        if (Has("allrout") && r != (CoopNet.Mode == CoopMode.Host ? 6 : 3)) return;   // the guest's squads first, the host's later
+        bool all = Has("allrout");
+        // Early on: by round 5 the host often has no squad left to break (2026-12-13).
+        if (all ? r != (CoopNet.Mode == CoopMode.Host ? 2 : 4) : r != 3 && r != 6) return;
+        if (r == _proutRound || !OurPlayerPhase(tm)) return;
         _proutRound = r;
         int broken = 0;   // "allrout" (#81): every squad of ours runs, nobody here can be commanded
         foreach (var a in DesyncDetector.AllActors(tm))
@@ -1345,6 +1347,9 @@ internal static class DebugSync
         VehicleSlotProbe.LogTacticalOnce(tm);
         if (LocalOn && Has("pass") && tm != null && CoopNet.Connected) PassScenario(tm);
         if (LocalOn && Has("destroyobj") && tm != null && CoopNet.Connected) SpawnScenarios.DestroyObjectives(tm);
+#if COOP_DEVTOOLS
+        if (LocalOn && Has("crush") && tm != null) SpawnScenarios.CrushFeatures(tm);
+#endif
         if (LocalOn && tm != null) SpawnScenarios.Tick(tm);
         if (LocalOn && Has("defect") && tm != null && CoopNet.Connected && CoopNet.Mode != CoopMode.Host) DefectScenario(tm);
 

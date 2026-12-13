@@ -86,14 +86,18 @@ $Catalog = [ordered]@{
     # The joiner's enemy crews are first put in the wrong buildings; the restore must move them (#71).
     wrongbuilding = @{ Scenario = "wrongbuilding"; Rounds = 12; Save = "coop_mid"; Note = "a joiner whose enemy crews sit in the wrong buildings gets the host's"
                    HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Host battle started with nobody connected'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
-                   Host = @('Hosting alone: \d+ unit'); Guest = @('aboard something else on the host .*taken out', "Guest caught up with the host's battle") }
+                   Host = @('Hosting alone: \d+ unit'); Guest = @("(?s)aboard something else on the host [^\n]*taken out.*boarding 'structure at [^\n]*accepted", "Guest caught up with the host's battle") }
     # Every squad of one player runs away: the turn must end by itself, no hourglass (#81).
-    allrout = @{ Scenario = "allrout"; Rounds = 8; Save = "coop_mid"; Note = "all squads of the guest (round 3), then of the host (round 6) flee: the battle goes on"
-                   Host = @('scenario allrout: [1-9]\d* of our', '\[TRACE:H\] r=8'); Guest = @('scenario allrout: [1-9]\d* of our', '\[TRACE:G\] r=8') }
-    # A player joins after an enemy has crushed whole ground features (#102).
-    alonecrush = @{ Scenario = "none"; Rounds = 12; Save = "coop_mid"; Note = "a player joins after the enemy has crushed ground features: they are gone there too"
-                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Ground feature removed at'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
+    allrout = @{ Scenario = "allrout"; Rounds = 6; Save = "coop_mid"; Note = "all squads of the host (round 2), then of the guest (round 4) flee: the battle goes on"
+                   Host = @('scenario allrout: [1-9]\d* of our', '\[TRACE:H\] r=6'); Guest = @('scenario allrout: [1-9]\d* of our', '\[TRACE:G\] r=6') }
+    # A player joins after whole ground features were flattened (#102; staged, no vehicle needed).
+    alonecrush = @{ Scenario = "crush"; Rounds = 12; Save = "coop_mid"; Note = "a player joins after the enemy has crushed ground features: they are gone there too"
+                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'scenario crush: [1-9]\d* ground'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
                    Host = @('Ground feature removed at'); Guest = @('and [1-9]\d* ground feature', "Guest caught up with the host's battle", 'Map fingerprints MATCH') }
+    # Enemy autocannons hit a squad: the relayed shrapnel effect must not hurt it twice (#110).
+    shrapnel  = @{ Scenario = "none"; Rounds = 8; Save = "coop_mid"; Note = "a squad hit by shrapnel loses the same soldiers on both"
+                   Fail = @("ROSTER DIFFERS 'player_squad", "DEATH .* by 'shrapnel.*remote=True")
+                   Host = @("\[EFX\] 'shrapnel.*' added to 'player_squad.*here -> partner"); Guest = @("swallowed a relayed effect's own damage -\d+ on player_squad") }
     alonelater = @{ Scenario = "none"; Rounds = 12; Save = "coop_mid"; Note = "the host starts a battle with co-op off and hosts during it: both are told it cannot be joined"
                    HostArgs = @("-coop_alone", "later"); GuestAfter = 'hosting started in a battle begun alone'; NoBattleSave = $true; Fail = @('MAPS DIFFER')
                    Host = @('Partner joined during a battle the host started alone'); Guest = @('Host notice: The host is in a battle that started before') }

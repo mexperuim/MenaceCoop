@@ -154,31 +154,32 @@ internal static class SpawnScenarios
 #if COOP_DEVTOOLS
     internal static IEnumerable<Actor> PhotoSquads(TacticalManager tm) => PlayerUnits(tm, null, false);
 
-    // "wrongbuilding" (#71): just before a joiner's board is restored, put its enemy
-    // crews in buildings far away, so those the host has in a building are aboard the
-    // WRONG one. The restore must log "aboard something else" and the final check pass.
-    internal static void WrongBuildings()
+    // "wrongbuilding" (#71): just before a joiner's board is restored, put the crews the
+    // HOST has in a building into another one, far away. coop_mid has exactly four
+    // buildings for its four crews (2026-12-13), so they swap places.
+    // The restore must log "aboard something else" and the final check pass.
+    internal static void WrongBuildings(string snapshot)
     {
         if (!DebugSync.Has("wrongbuilding") || !_done.Add("wrongbuilding")) return;
         var tm = TacticalManager.Get();
         var list = tm?.m_Structures;
         if (list == null) return;
+        var crews = DesyncDetector.InBuildingsOnHost(tm, snapshot);
         var used = new HashSet<IntPtr>();
         int put = 0;
-        foreach (var a in DesyncDetector.AllActors(tm))
+        foreach (var (a, x, y) in crews)
         {
             try
             {
-                if (a == null || a.IsDying() || Ownership.IsKnownPlayerUnit(a) || ContainerSync.IsContained(a)) continue;
-                var p = a.GetLastTile()?.GetTilePos();
-                if (p == null) continue;
+                if (a.IsDying() || ContainerSync.IsContained(a)) continue;
+                var own = tm.GetMap()?.GetTile(x, y)?.GetEntity();
                 var far = new List<(int d, Structure s)>();
                 for (int i = 0; i < list.Count; i++)
                 {
                     var s = list[i];
-                    var q = s != null && s.IsAlive() && !used.Contains(s.Pointer) && s.IsContainerForEntities()
+                    var q = s != null && s.IsAlive() && !used.Contains(s.Pointer) && (own == null || own.Pointer != s.Pointer) && s.IsContainerForEntities()
                             && !s.IsContainingAnotherEntity() && a.IsContainableWithin(s) ? s.GetTile()?.GetTilePos() : null;
-                    if (q != null) far.Add((Math.Abs(q.Value.x - p.Value.x) + Math.Abs(q.Value.y - p.Value.y), s));
+                    if (q != null) far.Add((Math.Abs(q.Value.x - x) + Math.Abs(q.Value.y - y), s));
                 }
                 far.Sort((l, r) => r.d.CompareTo(l.d));
                 for (int i = 0; i < far.Count && i < 12; i++)
@@ -191,7 +192,27 @@ internal static class SpawnScenarios
             }
             catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario wrongbuilding: {e.GetType().Name}"); }
         }
-        Plugin.Logger.LogInfo($"[DEBUG] scenario wrongbuilding: {put} enemy unit(s) sent into far buildings before the restore");
+        Plugin.Logger.LogInfo($"[DEBUG] scenario wrongbuilding: {put} of the host's {crews.Count} garrison(s) sent into wrong buildings before the restore");
+    }
+
+    // "crush" (#102): the host, still alone, loses ground features the way a vehicle
+    // flattens them (EnvironmentFeatureInstance.RemoveFromTile), before anyone joins.
+    internal static void CrushFeatures(TacticalManager tm)
+    {
+        if (CoopNet.Mode != CoopMode.Host || tm.GetRound() < 2 || !_done.Add("crush")) return;
+        var map = tm.GetMap();
+        int gone = 0;
+        for (int x = 0; x < 512 && gone < 5 && map?.GetTile(x, 0) != null; x++)
+            for (int y = 0; y < 512 && gone < 5 && map.GetTile(x, y) != null; y++)
+                try
+                {
+                    var f = map.GetTile(x, y)?.GetEnvironmentFeature();
+                    if (f?.Template == null || !f.Template.IsDestroyedByVehicle) continue;
+                    f.RemoveFromTile();
+                    gone++;
+                }
+                catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario crush: {e.GetType().Name}"); }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario crush: {gone} ground feature(s) flattened in round {tm.GetRound()}");
     }
 #endif
     private static Actor First(IEnumerable<Actor> e) { foreach (var a in e) return a; return null; }

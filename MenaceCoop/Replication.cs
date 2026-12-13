@@ -248,6 +248,13 @@ internal static class Replication
         if (_suppressElementDamage) return true;
         if (StructureSync.SwallowCollapseHit(victim)) return true;
 
+        // A RELAYED EFFECT MUST NOT DEAL ITS DAMAGE A SECOND TIME (#110).
+        // 'shrapnel_aoe_damage_autocannon' is a StatusEffect that hurts its unit the
+        // moment it is added. The decider sends that damage as ehp/edie; adding the
+        // relayed effect here dealt it again, and a soldier the host had at 1 HP died
+        // on the guest (2026-12-13, wrongbuilding, player_squad.lim).
+        if (EffectSync.Applying && victim != null) return true;
+
         // Structures are not relayed at all (no "ehp" path for non-actors), so
         // both machines must keep simulating those themselves.
         if (!ApplyingRemote && victim != null && InPartnersHit) return true;
@@ -4924,7 +4931,18 @@ internal static class ReplicationPatches
         Actor victim = null;
         try { victim = __instance?.GetEntity()?.TryCast<Actor>(); } catch { }
         bool swallow = Replication.ShouldSwallowDamage(victim);
-        if (swallow && Replication.InPartnersHit && (Plugin.TraceDamage?.Value ?? false))
+        if (swallow && EffectSync.Applying && (Plugin.TraceDamage?.Value ?? false))
+        {
+            try
+            {
+                int d = __instance.GetHitpoints() - _h;
+                if (d > 0)
+                    Plugin.Logger.LogInfo($"[HITAUTH:{(CoopNet.Mode == CoopMode.Host ? "H" : "G")}] swallowed a relayed effect's own damage "
+                        + $"-{d} on {DesyncDetector.TemplateNameOf(victim)} (had {__instance.GetHitpoints()})");
+            }
+            catch { }
+        }
+        else if (swallow && Replication.InPartnersHit && (Plugin.TraceDamage?.Value ?? false))
         {
             try
             {

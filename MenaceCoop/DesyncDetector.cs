@@ -992,6 +992,23 @@ internal static class DesyncDetector
     }
     // Is this unit riding in something other than what the host says? Only a clear
     // difference counts; anything unresolved stays where it is.
+#if COOP_DEVTOOLS
+    // Test "wrongbuilding": the AI units a snapshot has inside a building, and that building's tile.
+    internal static List<(Actor actor, int x, int y)> InBuildingsOnHost(TacticalManager tm, string data)
+    {
+        var found = new List<(Actor, int, int)>();
+        EnsureCoopIds(tm);
+        foreach (var entry in (data ?? "").Split(';'))
+        {
+            var f = entry.Split(',');
+            if (f.Length < 15 || f[8] == "1" || f[14] != "-9") continue;
+            if (!int.TryParse(f[0], out int x) || !int.TryParse(f[1], out int y) || !int.TryParse(f[5], out int cid) || cid < 0) continue;
+            var a = FindByCoopId(tm, cid);
+            if (a != null) found.Add((a, x, y));
+        }
+        return found;
+    }
+#endif
     private static bool InAnotherContainer(TacticalManager tm, Actor a, int cref, Tile hostTile)
     {
         try
