@@ -1,9 +1,14 @@
-﻿# MenaceCoop v5.5.1 (MelonLoader)
+﻿# MenaceCoop v5.5.2 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.5.2
+Tested on MENACE v0.8.1. **Everyone in the session must update:** players on different mod versions are refused.
+- Fixed: after joining a battle that is already running, the joining player has the same enemies as the host. Before, crews that had left their trucks could be mixed up, and crews in buildings could end up in the wrong building.
+- Fixed: autocannon shrapnel could hurt a squad twice on the joining player's screen, so a soldier could be dead there and alive for the host.
 
 ## What's new in v5.5.1
 Tested on MENACE v0.8.1. **Everyone in the session must update:** 5.5.1 and 5.5.0 refuse each other.
@@ -232,9 +237,10 @@ save automatically.
 
 ## Known limitations
 
-- **Make sure everyone is in the lobby before starting a mission.** Joining a battle
-  already in progress, or rejoining one, can desync once enemies have moved into
-  buildings. Not fixed yet.
+- **Make sure everyone is in the lobby before starting a mission.** It is still the
+  safest way. Joining a running battle now gives you the host's enemies, also the ones in
+  buildings and trucks, but this was only tested with two games on one PC.
+- The game's error window can open when a player joins a running battle. Close it and play on.
 - After joining or rejoining mid-battle, **dead enemies' bodies may not show** on the
   joining player's screen (cosmetic -- they are dead everywhere).
 - A **FIX DESYNC or rejoin while delayed ship support is still inbound** (turrets,
