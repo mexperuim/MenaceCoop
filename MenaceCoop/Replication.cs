@@ -3356,6 +3356,10 @@ internal static class Replication
                 StrategyMirror.HandleItem(m);
                 break;
 
+            case "slead":
+                StrategyMirror.HandleHirable(m);
+                break;
+
             case "sopen":
                 StrategyMirror.HandleScreen(m, open: true);
                 break;
