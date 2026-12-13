@@ -81,7 +81,7 @@ $Catalog = [ordered]@{
                    Host = @('scenario destroyobj: objective #\d+ is [1-9]\d*/0 Completed'); Guest = @('asking the host to destroy', 'scenario destroyobj: objective #\d+ is [1-9]\d*/0 Completed') }
     # The original #71 report: trucks drove and unloaded before the join, and the fight goes on after it.
     alonetrucks = @{ Scenario = "trucks"; Rounds = 8; Save = "coop_start"; Note = "a player joins after enemy trucks have driven and unloaded; every crew is the same unit on both"
-                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Census r2: [1-6] loaded'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
+                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = "(?s)(?:Journaled unload: 'enemy\..*?){5}"; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
                    Host = @('Hosting alone: \d+ unit', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", '\[TRACE:G\] r=6') }
     # The joiner's enemy crews are first put in the wrong buildings; the restore must move them (#71).
     wrongbuilding = @{ Scenario = "wrongbuilding"; Rounds = 12; Save = "coop_mid"; Note = "a joiner whose enemy crews sit in the wrong buildings gets the host's"
@@ -177,6 +177,7 @@ foreach ($name in $Tests) {
     $t = $Catalog[$name]
     Write-Host "`n=== $name : $($t.Note)" -ForegroundColor Cyan
     Stop-Rigs
+    Wait-RigPlaces $(if ($t.Solo) { 1 } else { 2 })
     # In the rigs' own UserData, never the Saves folder every MENACE shares.
     foreach ($r in $rigs) { Copy-Item (Join-Path $PSScriptRoot "testsave\$($t.Save).save") (Join-Path $r "UserData\coop_test.save") -Force }
     foreach ($r in $rigs) { Clear-RigLog $r }
@@ -275,6 +276,13 @@ foreach ($name in $Tests) {
     # Nothing of ours may reach the shared files, and nothing there may disappear.
     $savesAfter = Get-SavesState
     $changed = @(@($savesBefore.Keys) + @($savesAfter.Keys) | Sort-Object -Unique | Where-Object { $savesBefore[$_] -ne $savesAfter[$_] })
+    # The user may be playing and saving meanwhile. Then only what our logs say we wrote or deleted counts as ours.
+    if ($changed.Count -gt 0 -and @(Get-UserGame).Count) {
+        $said = "$hl`n$gl"
+        $ours = @($changed | Where-Object { ($savesAfter[$_] -and $said -match "sha256=$($savesAfter[$_])") -or (-not $savesAfter[$_] -and $said -match "\[SAVEFILE\] deleted $([regex]::Escape($_))") })
+        Write-Host "  shared files changed while the user plays, not by us: $(@($changed | Where-Object { $ours -notcontains $_ }) -join ', ')" -ForegroundColor DarkYellow
+        $changed = $ours
+    }
     if ($changed.Count -gt 0) { $abort = $true; $verdict = "FAIL"; $why += "SHARED FILES CHANGED (save guard bypassed, or another MENACE wrote them): $($changed -join ', ')" }
     elseif (-not $abort) { Write-Host "  shared files unchanged: $($savesBefore.Count) files" -ForegroundColor DarkGray }
     if ($verdict -eq "PASS" -and -not (Test-Path (Join-Path $rigs[0] "UserData\coop_rigsaves\latest.save"))) { $verdict = "FAIL"; $why += "no latest.save in the host's own folder: where did it go?" }
