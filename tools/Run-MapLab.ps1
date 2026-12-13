@@ -9,7 +9,7 @@ param([string]$Save = "coop_mid", [int]$Minutes = 9)
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\RigPaths.ps1"
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running." }
-if (Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\(Menace|Menace2|MenaceM\d)\\Menace\.exe$' }) { throw "The user's game or one of our rigs is running." }
+if (Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM\d\\Menace\.exe$' }) { throw "One of our rigs is running." }
 $src = Join-Path $RepoRoot "testsave\$Save.save"
 $rigs = @(1, 2) | ForEach-Object { Get-RigPath $_ }
 Assert-CurrentSave $src $rigs[0]
@@ -17,6 +17,7 @@ $shared = "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace\Saves"
 function State { (Get-ChildItem -LiteralPath $shared -File | Get-FileHash | ForEach-Object { $_.Path + $_.Hash }) -join "|" }
 function Read-Log($rig) { $p = Join-Path $rig "MelonLoader\Latest.log"; if (-not (Test-Path $p)) { return "" }; $fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite,Delete'); try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() } }
 function Stop-Ours { Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[12]\\Menace\.exe$' } | Stop-Process -Force }
+Wait-RigPlaces 2   # before the snapshot: the user may play meanwhile
 $before = State
 $dir = Join-Path $RepoRoot ("_runs\maplab-" + (Get-Date -Format "yyyy-MM-dd-HHmmss")); New-Item -ItemType Directory $dir | Out-Null
 try {

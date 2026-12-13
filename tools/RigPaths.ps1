@@ -52,8 +52,12 @@ $SteamConsole = Join-Path (Get-ItemProperty HKCU:\Software\Valve\Steam -ErrorAct
 if ($env:MENACE_STEAM_CONSOLE) { $SteamConsole = $env:MENACE_STEAM_CONSOLE }   # tools\Test-Yield.ps1 only: a stand-in
 $SteamConsoleFrom = if (Test-Path -LiteralPath $SteamConsole) { (Get-Item -LiteralPath $SteamConsole).Length } else { 0 }
 
-# Why this launcher must stop, or "": the user pressed Play since it began, or a watcher closed a rig.
+$YieldWhy = ""; $GuestWaitMinutes = 5
+
+# Why this launcher must stop, or "": the user pressed Play since it began, a watcher closed a rig, or
+# the user opened another game before all our rigs were up.
 function Get-Yield {
+    if ($YieldWhy) { return $YieldWhy }
     if (Test-Path -LiteralPath $SteamConsole) {
         $fs = [IO.File]::Open($SteamConsole, 'Open', 'Read', 'ReadWrite,Delete')
         try {
@@ -69,27 +73,49 @@ function Get-Yield {
 }
 function Assert-NotYielded { $y = Get-Yield; if ($y) { throw "YIELDED: $y" } }
 
-# Waits until ALL rigs of a test have a place, so the host never takes one and sits there without its guest.
-# User playing: two rigs at most, so no other chat's rig may run. Else four games in all. The memory must do for all of them
-# (Wait-BesideUser's limit for the first, 4 GB for each next one). Start-RigGame still checks the card.
+# Why no rig may start now, or "": the user has any game open (hard rule, 2026-12-13), or OVERLORD holds the rigs.
+function Get-UserReason {
+    $p = @(Get-UserPlaying)
+    if ($p.Count) { return "the user is playing $($p -join ', ')" }
+    if (Test-Path -LiteralPath (Join-Path $RigTools "rigs-hold.flag")) { return "rigs-hold.flag is set" }
+    return ""
+}
+
+# Call it BEFORE a run takes its "before" picture of the shared files or sets a deadline. Waits until the user has no
+# game open (no time limit), then until ALL rigs of a test have a place, so the host never sits there without its guest:
+# four games in all, and memory for all of them (Wait-BesideUser's limit for the first, 4 GB for each next one).
+# None of our rigs runs yet, so a Play click here only means: wait. Start-RigGame still checks every single start.
 function Wait-RigPlaces([int]$Need = 2, [int]$Minutes = 60) {
     if ((Get-RigPath 1).StartsWith([IO.Path]::GetTempPath())) { return }   # tools\Test-Yield.ps1's stand-ins need no room
-    $until = (Get-Date).AddMinutes($Minutes); $said = $false
+    if (-not $HaveRigTools) { throw "NOT STARTED: $RigTools is missing" }
+    Assert-NotYielded      # a click during the test before this one still stops the battery
+    $until = (Get-Date).AddMinutes($Minutes); $said = ""
     while ($true) {
-        Assert-NotYielded
-        $user = @(Get-UserGame).Count
-        $others = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -notmatch '\\common\\(Menace|Menace2|MenaceM[1-4])\\Menace\.exe$' })
-        $most = if ($user) { 2 } else { 4 }
-        $want = $(if ($user) { 9216 } else { 7168 }) + 4096 * ($Need - 1); $free = Get-GpuFree
-        if ($others.Count + $Need -le $most -and $free -ge $want) { return }
-        $who = if ($others.Count + $Need -gt $most) { ($others | ForEach-Object { Split-Path (Split-Path $_.Path) -Leaf }) -join ', ' } else { "$free of $want MB graphics memory free, user's game" }
-        if ((Get-Date) -gt $until) { throw "NOT STARTED: after $Minutes minutes there is no place for $Need rigs ($who running)" }
-        if (-not $said) { $said = $true; Write-Host "$(Get-Date -Format HH:mm:ss) waiting for $Need places: $who running" }
-        Start-Sleep -Seconds 5
+        $pause = 5
+        $why = Get-Yield
+        if ($why -eq "the user pressed Play") {
+            $script:SteamConsoleFrom = (Get-Item -LiteralPath $SteamConsole).Length; $pause = 60   # their game needs a moment to appear
+        }
+        elseif ($why) { throw "YIELDED: $why" }
+        else { $why = Get-UserReason }
+        if ($why) { $until = (Get-Date).AddMinutes($Minutes) }
+        else {
+            $others = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -notmatch '\\common\\(Menace|Menace2|MenaceM[1-4])\\Menace\.exe$' })
+            $want = 7168 + 4096 * ($Need - 1); $free = Get-GpuFree
+            if ($others.Count + $Need -gt 4) { $why = "no $Need places, running: " + (($others | ForEach-Object { Split-Path (Split-Path $_.Path) -Leaf }) -join ', ') }
+            elseif ($free -lt $want) { $why = "$free of $want MB graphics memory free" }
+            else { return }
+            if ((Get-Date) -gt $until) { throw "NOT STARTED: after $Minutes minutes, $why" }
+        }
+        $kind = $why -replace '\d+', '#'
+        if ($kind -ne $said) { $said = $kind; Write-Host "$(Get-Date -Format HH:mm:ss) waiting: $why" }
+        Start-Sleep -Seconds $pause
     }
 }
 
-# Every rig start goes through here: it waits for room beside the user's game, runs on the lowest
+function Stop-OurRigs { Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' } | Stop-Process -Force }
+
+# Every rig start goes through here: it waits until the user has no game open, runs on the lowest
 # graphics unless the arguments say -riggraphics high, keeps the windows in the background, and
 # starts the watcher that closes this rig when the user presses Play.
 function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
@@ -103,6 +129,20 @@ function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
     $mode = $GameArgs[[array]::IndexOf($GameArgs, "-riggraphics") + 1]
     # With a rig of ours already in the battle, a long wait would only spoil the run.
     $ours = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' }).Count
+    # The user opened a game between our host and its guest: no start, and no host idling for hours beside their game.
+    if ($ours) {
+        $until = (Get-Date).AddMinutes($GuestWaitMinutes); $said = $false
+        while ($why = Get-UserReason) {
+            Assert-NotYielded
+            if ((Get-Date) -gt $until) {
+                Stop-OurRigs
+                $script:YieldWhy = "$why, $(Split-Path $rig -Leaf) could not start in $GuestWaitMinutes minutes; our rigs are closed"
+                throw "YIELDED: $script:YieldWhy"
+            }
+            if (-not $said) { $said = $true; Write-Host "$(Get-Date -Format HH:mm:ss) $(Split-Path $rig -Leaf) waits: $why" }
+            Start-Sleep -Seconds 5
+        }
+    }
     # tools\Test-Yield.ps1 starts small stand-ins from the temp folder: they need no room.
     if (-not $rig.StartsWith([IO.Path]::GetTempPath())) { Wait-BesideUser $rig $mode -Minutes $(if ($ours) { 5 } else { 60 }) }
     Assert-NotYielded
@@ -113,7 +153,7 @@ function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
     $until = (Get-Date).AddSeconds(30)
     while (-not ((Test-Path -LiteralPath $YieldLog) -and (Select-String -LiteralPath $YieldLog -SimpleMatch "(pid $($p.Id)) runs" -Quiet))) {
         if ((Get-Date) -gt $until) {
-            Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' } | Stop-Process -Force
+            Stop-OurRigs
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             throw "NO WATCHER for $rig after 30 s: our rigs are closed"
         }

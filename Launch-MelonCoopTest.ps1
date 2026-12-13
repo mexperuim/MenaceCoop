@@ -143,6 +143,9 @@ if (-not (Get-Process steam -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+# Waits until the user has no game open and all rigs of this run have a place.
+Wait-RigPlaces $(if ($HostOnly) { 1 } else { $all.Count })
+
 # Put the pinned test save in every rig's OWN UserData, so each run starts from the
 # same campaign. Never in the Saves folder: every MENACE on the PC shares that one.
 # With -AutoPlay the harness loads it; in a hand test the host loads it at the title

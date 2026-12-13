@@ -29,6 +29,7 @@ if ($Release) {
     & (Get-Dotnet) build "$PSScriptRoot\RigGuard\RigGuard.csproj" -c Release -v q -p:GameDir="$GameDir" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "RigGuard does not compile: no save guard, no run" }
 }
+Wait-RigPlaces 2   # before the snapshot: the user may play meanwhile
 $settings = Get-SharedSettings; $saves = Get-Saves
 $out = "$repo\_runs\$Mode-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
 $why = "time is up"; $code = 0; $card = ""

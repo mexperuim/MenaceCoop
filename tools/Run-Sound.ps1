@@ -20,6 +20,7 @@ if ($LASTEXITCODE -ne 0) { throw "RigGuard does not compile: no save guard, no r
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 function Expand-Dll($zip) { $d = "$env:TEMP\coop_release_$(Get-Random)"; [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $zip).Path, $d); "$d\MenaceCoop.dll" }
 $new = Expand-Dll $Release; $old = Expand-Dll $OldRelease
+Wait-RigPlaces 2   # before the snapshot: the user may play meanwhile
 $settings = Get-SharedSettings; $saves = Get-Saves
 $out = "$repo\_runs\sound-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
 $code = 0; $why = "done"

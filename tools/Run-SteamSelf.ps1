@@ -18,6 +18,7 @@ function Read-Log($r) { $fs = [IO.File]::Open("$r\MelonLoader\Latest.log", 'Open
 function Get-Saves { $h = [ordered]@{}; Get-ChildItem "$env:USERPROFILE\AppData\LocalLow\Overhype Studios\Menace\Saves" -File | ForEach-Object { $h[$_.Name] = (Get-FileHash $_.FullName).Hash }; $h }
 if ((Get-Mine).Count) { throw "M1, M2 or M3 already runs" }
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running" }
+Wait-RigPlaces 3   # before the snapshot: the user may play meanwhile
 $settings = Get-SharedSettings; $saves = Get-Saves
 $out = "$RepoRoot\_runs\$Name-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
 $code = 3; $why = "?"
