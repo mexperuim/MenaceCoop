@@ -20,6 +20,7 @@ Everyone in the session must update.
   one, the host decides; the other player gets a message and the squad keeps what it wore.
 - Planning: opening an equipment list on the host no longer sends every listed item to the partner's screen.
 - Items, vouchers and leaders the host receives reach the partner at once, also ones nobody owned before.
+- The partner no longer sees promotion points and O.C.I. components counted twice when the host is paid.
 - After squads are lost, the partner's objective counter now shows the host's number.
 - Partner: errors while the next mission loads after a battle.
 
