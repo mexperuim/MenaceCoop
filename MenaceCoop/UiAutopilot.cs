@@ -156,6 +156,7 @@ internal static class UiAutopilot
     // Set when a reload is issued for the next mission; cleared once the fresh
     // operation has actually been handed a different mission to run.
     private static bool _rotateAfterLoad;
+    private static bool _missionForced;
 
     // CLOSING THE RESULTS LEAVES NOTHING BEHIND IT.
     //
@@ -422,6 +423,14 @@ internal static class UiAutopilot
         //
         // Setting it on the operation right after the load lands is ahead of
         // every screen that reads it.
+        // Missions of coop_start: the second brings enemies in trucks ("trucks", #71),
+        // the third has caches to destroy ("destroyobj", #76).
+        if (!_missionForced && CoopNet.Mode == CoopMode.Host && (DebugSync.Has("destroyobj") || DebugSync.Has("trucks")))
+        {
+            _missionForced = true;
+            _missionPick = DebugSync.Has("trucks") ? 1 : 2;
+            _rotateAfterLoad = true;
+        }
         if (_rotateAfterLoad) RotateMission();
         if (_needStrategyScreen && ReturnToStrategy(screen)) return;
         if (AbandonIfDragging()) return;

@@ -42,15 +42,53 @@ function Clear-RigLog([string]$rig) {
     }
 }
 
-# Starts a rig's game. Its windows stay behind everything and the keyboard goes back
-# to whoever is at the PC (user rule). Every rig start goes through here.
+# ---- the user's game goes first (_Rules\RIGS.md) ----
+# A checkout without the shared _Tools can still build; Start-RigGame refuses there.
+$RigTools = Join-Path $GameDir "_Tools"
+$HaveRigTools = Test-Path -LiteralPath (Join-Path $RigTools "Beside-User.ps1")
+if ($HaveRigTools) { . (Join-Path $RigTools "Beside-User.ps1"); . (Join-Path $RigTools "RigGraphics\RigGraphics.ps1") }
+$YieldLog = Join-Path $RepoRoot "_runs\yield-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')-$PID.log"
+$SteamConsole = Join-Path (Get-ItemProperty HKCU:\Software\Valve\Steam -ErrorAction SilentlyContinue).SteamPath "logs\console_log.txt"
+if ($env:MENACE_STEAM_CONSOLE) { $SteamConsole = $env:MENACE_STEAM_CONSOLE }   # tools\Test-Yield.ps1 only: a stand-in
+$SteamConsoleFrom = if (Test-Path -LiteralPath $SteamConsole) { (Get-Item -LiteralPath $SteamConsole).Length } else { 0 }
+
+# Why this launcher must stop, or "": the user pressed Play since it began, or a watcher closed a rig.
+function Get-Yield {
+    if (Test-Path -LiteralPath $SteamConsole) {
+        $fs = [IO.File]::Open($SteamConsole, 'Open', 'Read', 'ReadWrite,Delete')
+        try {
+            if ($fs.Length -ge $SteamConsoleFrom) { [void]$fs.Seek($SteamConsoleFrom, 'Begin') }   # shorter = Steam began a new log
+            $text = (New-Object IO.StreamReader($fs)).ReadToEnd()
+        } finally { $fs.Dispose() }
+        if ($text -match 'GameAction \[AppID 2432860, [^\]]*\] : LaunchApp') { return "the user pressed Play" }
+    }
+    if (-not (Test-Path -LiteralPath $YieldLog)) { return "" }
+    $closed = Select-String -LiteralPath $YieldLog -Pattern "rig pid \d+ closed.*" | Select-Object -First 1
+    if ($closed) { return $closed.Matches[0].Value }
+    return ""
+}
+function Assert-NotYielded { $y = Get-Yield; if ($y) { throw "YIELDED: $y" } }
+
+# Every rig start goes through here: it waits for room beside the user's game, runs on the lowest
+# graphics unless the arguments say -riggraphics high, keeps the windows in the background, and
+# starts the watcher that closes this rig when the user presses Play.
 function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
-    $splat = @{}
-    if ($GameArgs.Count -gt 0) { $splat.ArgumentList = $GameArgs }   # Start-Process refuses an empty list
-    $p = Start-Process (Join-Path $rig "Menace.exe") -WorkingDirectory $rig -PassThru @splat
-    $tool = Join-Path $GameDir "_Tools\Keep-RigBack.ps1"
-    if (-not (Test-Path -LiteralPath $tool)) { Write-Host "No $tool -- $(Split-Path $rig -Leaf) may come to the front." -ForegroundColor Yellow; return }
-    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tool`"", '-RigPid', $p.Id
+    if (-not $HaveRigTools) { throw "NOT STARTED: $RigTools is missing, so nothing would close this rig when the user presses Play" }
+    if ($GameArgs -notcontains "-riggraphics") {
+        Install-RigGraphics $rig low
+        # Its helper makes the window; with -screen-* the rig would write the size into the shared registry.
+        $rest = for ($i = 0; $i -lt $GameArgs.Count; $i++) { if ($GameArgs[$i] -like "-screen-*") { $i++ } else { $GameArgs[$i] } }
+        $GameArgs = @(Get-RigGraphicsArgs low) + @($rest | Where-Object { $_ })
+    }
+    $mode = $GameArgs[[array]::IndexOf($GameArgs, "-riggraphics") + 1]
+    # With a rig of ours already in the battle, a long wait would only spoil the run.
+    $ours = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[1-4]\\Menace\.exe$' }).Count
+    # tools\Test-Yield.ps1 starts small stand-ins from the temp folder: they need no room.
+    if (-not $rig.StartsWith([IO.Path]::GetTempPath())) { Wait-BesideUser $rig $mode -Minutes $(if ($ours) { 5 } else { 60 }) }
+    Assert-NotYielded
+    $offset = if (Test-Path -LiteralPath $SteamConsole) { (Get-Item -LiteralPath $SteamConsole).Length } else { 0 }
+    $p = Start-Process (Join-Path $rig "Menace.exe") -WorkingDirectory $rig -PassThru -ArgumentList $GameArgs
+    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $GameDir '_Tools\Watch-YieldToMain.ps1')`"", '-RigPid', $p.Id, '-ConsoleLog', "`"$SteamConsole`"", '-StartOffset', $offset, '-Log', "`"$YieldLog`""
 }
 
 # True once this start of the rig has proven its saves go to its own folder. Callers
@@ -62,6 +100,7 @@ function Wait-SaveGuard([string]$rig, [string]$run, [int]$Minutes = 4) {
     $until = (Get-Date).AddMinutes($Minutes)
     while ((Get-Date) -lt $until) {
         Start-Sleep -Seconds 1
+        Assert-NotYielded
         if (Test-Path -LiteralPath $log) {
             $fs = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite,Delete')
             try { $text = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }

@@ -14,7 +14,9 @@ waits on LOG STATE (every expected line seen on its machine, a failure line, the
 round cap, the mission ending, or a game exiting), then kills the rigs. The
 watchdog (-WatchdogMin, max 10) only reports a run that never got there; it is
 not a pass condition. Logs: _runs\tests-<date>\<test>\m1.log, m2.log ...
-Summary: _runs\tests-<date>\summary.txt. Exit code 0 = all PASS.
+Summary: _runs\tests-<date>\summary.txt. Exit code 0 = all PASS,
+2 = the user pressed Play (or needed the graphics card): both rigs are closed, nothing
+more is started and the cut test is not a result.
 
 The shared Saves folder is backed up before the battery. Afterwards only files our
 games provably wrote are removed or put back (tools\Test-Saves.ps1;
@@ -26,8 +28,7 @@ param(
     [switch]$Shots,               # pictures of every screen and round, and a ground check each round (RigShots.cs)
     [switch]$Lag,                 # 250+150 ms simulated link on every machine (dev build)
     [switch]$OldSave,             # every test on building_test (made before 0.8): do old campaigns still work?
-    [int]$WatchdogMin = 10,
-    [switch]$Force                # close a running Menace / Menace2 (someone may be playing!)
+    [int]$WatchdogMin = 10
 )
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\tools\RigPaths.ps1"
@@ -74,8 +75,25 @@ $Catalog = [ordered]@{
     # GuestAfter = start the guest only when the host's log shows this. NoBattleSave = the
     # normal battle-start exchange does not happen here. Fail = extra failure lines.
     alonehost = @{ Scenario = "none"; Rounds = 12; Save = "coop_mid"; Note = "the host starts a battle alone while hosting; the guest joins it and has the same map"
-                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Host battle started with nobody connected'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER')
-                   Host = @('recording its entry'); Guest = @("Guest caught up with the host's battle", 'Map fingerprints MATCH') }
+                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Host battle started with nobody connected'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
+                   Host = @('recording its entry', 'Hosting alone: \d+ unit'); Guest = @("Guest caught up with the host's battle", 'Map fingerprints MATCH') }
+    destroyobj = @{ Scenario = "destroyobj"; Rounds = 5; Save = "coop_start"; Note = "every target of a destroy objective goes down as a host kill the guest saw: all counted once, completed on both (#76)"
+                   Host = @('scenario destroyobj: objective #\d+ is [1-9]\d*/0 Completed'); Guest = @('asking the host to destroy', 'scenario destroyobj: objective #\d+ is [1-9]\d*/0 Completed') }
+    # The original #71 report: trucks drove and unloaded before the join, and the fight goes on after it.
+    alonetrucks = @{ Scenario = "trucks"; Rounds = 8; Save = "coop_start"; Note = "a player joins after enemy trucks have driven and unloaded; every crew is the same unit on both"
+                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Census r2: [1-6] loaded'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
+                   Host = @('Hosting alone: \d+ unit', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", '\[TRACE:G\] r=6') }
+    # The joiner's enemy crews are first put in the wrong buildings; the restore must move them (#71).
+    wrongbuilding = @{ Scenario = "wrongbuilding"; Rounds = 12; Save = "coop_mid"; Note = "a joiner whose enemy crews sit in the wrong buildings gets the host's"
+                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Host battle started with nobody connected'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
+                   Host = @('Hosting alone: \d+ unit'); Guest = @('aboard something else on the host .*taken out', "Guest caught up with the host's battle") }
+    # Every squad of one player runs away: the turn must end by itself, no hourglass (#81).
+    allrout = @{ Scenario = "allrout"; Rounds = 8; Save = "coop_mid"; Note = "all squads of the guest (round 3), then of the host (round 6) flee: the battle goes on"
+                   Host = @('scenario allrout: [1-9]\d* of our', '\[TRACE:H\] r=8'); Guest = @('scenario allrout: [1-9]\d* of our', '\[TRACE:G\] r=8') }
+    # A player joins after an enemy has crushed whole ground features (#102).
+    alonecrush = @{ Scenario = "none"; Rounds = 12; Save = "coop_mid"; Note = "a player joins after the enemy has crushed ground features: they are gone there too"
+                   HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Ground feature removed at'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id')
+                   Host = @('Ground feature removed at'); Guest = @('and [1-9]\d* ground feature', "Guest caught up with the host's battle", 'Map fingerprints MATCH') }
     alonelater = @{ Scenario = "none"; Rounds = 12; Save = "coop_mid"; Note = "the host starts a battle with co-op off and hosts during it: both are told it cannot be joined"
                    HostArgs = @("-coop_alone", "later"); GuestAfter = 'hosting started in a battle begun alone'; NoBattleSave = $true; Fail = @('MAPS DIFFER')
                    Host = @('Partner joined during a battle the host started alone'); Guest = @('Host notice: The host is in a battle that started before') }
@@ -115,11 +133,6 @@ foreach ($s in @($Tests | ForEach-Object { $Catalog[$_].Save } | Select-Object -
     Assert-CurrentSave (Join-Path $PSScriptRoot "testsave\$s.save") $rigs[0] -Old:($OldSave -or @($Tests | Where-Object { $Catalog[$_].Save -eq $s -and $Catalog[$_].Old }).Count -gt 0)
 }
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running -- no mods would load." }
-$users = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\(Menace|Menace2)\\Menace\.exe$' })
-if ($users.Count -gt 0) {
-    if (-not $Force) { throw "Menace is running from the main install (someone may be playing). Close it or pass -Force." }
-    $users | Stop-Process -Force
-}
 $coopPort = 27555
 $reserved = @(netsh int ipv4 show excludedportrange protocol=tcp |
     ForEach-Object { if ($_ -match '^\s*(\d+)\s+(\d+)') { ,@([int]$Matches[1], [int]$Matches[2]) } })
@@ -147,18 +160,19 @@ function Get-SavesState {
     $h
 }
 function Start-Rig($rig, [string[]]$a) {
-    $screen = @("-screen-fullscreen", "0", "-screen-width", "960", "-screen-height", "540")
-    Start-RigGame $rig ($screen + $a)
+    Start-RigGame $rig (@(Get-RigGraphicsArgs low) + $a)
 }
 function Wait-Ready($rig) {
     $log = Join-Path $rig "MelonLoader\Latest.log"
     $until = (Get-Date).AddMinutes(5)
-    while ((Get-Date) -lt $until) { if ((Read-Log $log) -match 'loaded\. AutoMode=') { return $true }; Start-Sleep 2 }
+    while ((Get-Date) -lt $until) { Assert-NotYielded; if ((Read-Log $log) -match 'loaded\. AutoMode=') { return $true }; Start-Sleep 2 }
     return $false
 }
 
 # ---- run ------------------------------------------------------------------------
-$results = @(); $abort = $false
+$results = @(); $abort = $false; $yielded = ""
+foreach ($r in $rigs) { Install-RigGraphics $r low }
+try {
 foreach ($name in $Tests) {
     $t = $Catalog[$name]
     Write-Host "`n=== $name : $($t.Note)" -ForegroundColor Cyan
@@ -195,7 +209,7 @@ foreach ($name in $Tests) {
             if (-not (Wait-SaveGuard $rigs[1] $run)) { Stop-Rigs; $abort = $true; $verdict = "FAIL"; $why += "guest $noGuard" }
             $until = (Get-Date).AddMinutes(5); $ok = $false
             while (-not $abort -and -not $ok -and (Get-Date) -lt $until) {
-                Start-Sleep 3
+                Start-Sleep 3; Assert-NotYielded
                 $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log"); $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log")
                 $ok = @($f.Host | Where-Object { $hl -notmatch $_ }).Count -eq 0 -and @($f.Guest | Where-Object { $gl -notmatch $_ }).Count -eq 0
             }
@@ -214,7 +228,7 @@ foreach ($name in $Tests) {
             $until = (Get-Date).AddMinutes(5)
             while ((Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log")) -notmatch $t.GuestAfter) {
                 if ((Get-Date) -gt $until) { $verdict = "FAIL"; $why += "host never logged: $($t.GuestAfter)"; break }
-                Start-Sleep 2
+                Start-Sleep 2; Assert-NotYielded
             }
         }
         if (-not $verdict -and -not $t.Solo) {
@@ -228,7 +242,7 @@ foreach ($name in $Tests) {
 
     $start = Get-Date
     while (-not $verdict) {
-        Start-Sleep 3
+        Start-Sleep 3; Assert-NotYielded
         $hl = Read-Log (Join-Path $rigs[0] "MelonLoader\Latest.log")
         $gl = Read-Log (Join-Path $rigs[1] "MelonLoader\Latest.log")
         $bad = @($FailPatterns + @($t.Fail | Where-Object { $_ }) | Where-Object { $t.Allow -notcontains $_ } | Where-Object { $hl -match $_ -or $gl -match $_ })
@@ -238,6 +252,7 @@ foreach ($name in $Tests) {
         $alive = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[12]\\' }).Count
         $need = if ($t.Solo) { 1 } else { 2 }
         $over = (-not $t.Solo -and (($round -gt $t.Rounds) -or ($EndPatterns | Where-Object { $hl -match $_ }))) -or ($alive -lt $need)
+        if ($alive -lt $need) { Start-Sleep 2; Assert-NotYielded }   # closed for the user, or did it crash?
         if ($bad.Count -gt 0) { $verdict = "FAIL"; $why += "failure line(s): $($bad -join ' | ')" }
         elseif ($missH.Count + $missG.Count -eq 0) { $verdict = "PASS" }
         elseif ($over -or ((Get-Date) - $start).TotalMinutes -gt $WatchdogMin) {
@@ -266,6 +281,20 @@ foreach ($name in $Tests) {
     $results += [pscustomobject]@{ Test = $name; Result = $verdict; Seconds = $secs; Why = ($why -join '; ') }
     Write-Host ("{0} {1} ({2}s) {3}" -f $verdict, $name, $secs, ($why -join '; ')) -ForegroundColor $(if ($verdict -eq "PASS") { "Green" } else { "Red" })
     if ($abort) { break }
+}
+} catch {
+    $yielded = Get-Yield
+    if (-not $yielded) { throw }
+} finally {
+    Stop-Rigs
+    foreach ($r in $rigs) { Install-RigGraphics $r off }
+}
+if ($yielded) {
+    # The user's game may be starting: leave the shared folder alone.
+    Write-Host "YIELDED: $yielded. Test '$name' was cut and is not a result; nothing more is started. Run these again later: $(@($Tests | Where-Object { @($results.Test) -notcontains $_ }) -join ',')" -ForegroundColor Yellow
+    $results | Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host
+    Write-Host "Logs: $outRoot"
+    exit 2
 }
 
 # ---- clean up saves + summary ------------------------------------------------------

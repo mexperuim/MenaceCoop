@@ -6131,7 +6131,7 @@ internal static class SpawnPatches
     private static void CaptureSpawn(Menace.Tactical.Skills.Effects.SpawnEntityEffectHandler __instance,
                                      Actor _user, Tile _targetTile)
     {
-        if (!CoopNet.Connected) return;
+        if (!DesyncDetector.TracksIds) return;
         try
         {
             var list = __instance.m_SpawnedEntities;

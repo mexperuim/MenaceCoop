@@ -20,17 +20,9 @@ if ((Get-Mine).Count) { throw "M1, M2 or M3 already runs" }
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running" }
 $settings = Get-SharedSettings; $saves = Get-Saves
 $out = "$RepoRoot\_runs\$Name-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
-$yield = "$out\yield.log"; $code = 3; $why = "?"
+$code = 3; $why = "?"
 $lobbyFile = Join-Path ([IO.Path]::GetTempPath()) "MenaceCoop-selftest-lobby.txt"
 if (Test-Path $lobbyFile) { Remove-Item $lobbyFile }
-function Start-One($rig, [string[]]$a) {
-    Wait-BesideUser $rig low
-    $console = Join-Path (Get-ItemProperty HKCU:\Software\Valve\Steam).SteamPath "logs\console_log.txt"
-    $offset = (Get-Item $console).Length
-    Start-RigGame $rig $a
-    $p = Get-Process Menace | Where-Object { $_.Path -eq "$rig\Menace.exe" } | Select-Object -First 1
-    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$GameDir\_Tools\Watch-YieldToMain.ps1`"", '-RigPid', $p.Id, '-StartOffset', $offset, '-Log', "`"$yield`""
-}
 try {
     foreach ($r in $rigs) { Install-RigGraphics $r low; Clear-RigSaves $r; Clear-RigLog $r }
     Copy-Item $save (Join-Path $rigs[0] "UserData\coop_test.save") -Force
@@ -38,11 +30,11 @@ try {
     $common = @(Get-RigGraphicsArgs low) + @("-coop_run", $run)
     if ($Old) { $common += "-coop_oldsteam" }
     $lose = if ($LoseHello) { @("-coop_losehello") } else { @() }
-    Start-One $rigs[0] ($common + $lose + @("-coop_steamself", "host2", "-coop_name", "M1-host", "-coop_droplink", "$DropLink"))
+    Start-RigGame $rigs[0] ($common + $lose + @("-coop_steamself", "host2", "-coop_name", "M1-host", "-coop_droplink", "$DropLink"))
     if (-not (Wait-SaveGuard $rigs[0] $run)) { throw "host did not prove its save guard" }
-    Start-One $rigs[1] ($common + @("-coop_steamself", "guest", "-coop_name", "M2-first"))
+    Start-RigGame $rigs[1] ($common + @("-coop_steamself", "guest", "-coop_name", "M2-first"))
     if (-not (Wait-SaveGuard $rigs[1] $run)) { throw "M2 did not prove its save guard" }
-    Start-One $rigs[2] ($common + @("-coop_steamself", "guest2", "-coop_name", "M3-late", "-coop_uptime", "$GuestUptime"))
+    Start-RigGame $rigs[2] ($common + @("-coop_steamself", "guest2", "-coop_name", "M3-late", "-coop_uptime", "$GuestUptime"))
     if (-not (Wait-SaveGuard $rigs[2] $run)) { throw "M3 did not prove its save guard" }
     $enters = "the second player enters the lobby now"; $drop = "dropping the player's Steam link now"
     $until = (Get-Date).AddMinutes(5)
@@ -74,7 +66,7 @@ finally {
     $after = Get-Saves
     $c = @(@($saves.Keys) + @($after.Keys) | Sort-Object -Unique | Where-Object { $saves[$_] -ne $after[$_] })
     if ($c.Count) { "SHARED SAVES CHANGED: $($c -join ', ')" } else { "shared saves unchanged: $($saves.Count)" }
-    if ((Test-Path $yield) -and (Select-String $yield -Pattern "rig pid \d+ closed" -Quiet)) { Get-Content $yield | Select-Object -Last 4; $code = 2 }
+    $y = Get-Yield; if ($y) { "YIELDED: $y"; $code = 2 }
 }
 "$Name (old $Old, M3 +$GuestUptime d, drop $DropLink, lose hello $LoseHello): $why"; "logs: $out"
 exit $code

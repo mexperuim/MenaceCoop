@@ -22,7 +22,7 @@ function Expand-Dll($zip) { $d = "$env:TEMP\coop_release_$(Get-Random)"; [IO.Com
 $new = Expand-Dll $Release; $old = Expand-Dll $OldRelease
 $settings = Get-SharedSettings; $saves = Get-Saves
 $out = "$repo\_runs\sound-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
-$yield = "$out\yield.log"; $code = 0; $why = "done"
+$code = 0; $why = "done"
 function Cfg($r) { "$r\UserData\MelonPreferences.cfg" }
 # A player who never had the mod: no section of ours in the file.
 function Clear-CoopSettings($r) {
@@ -31,13 +31,9 @@ function Clear-CoopSettings($r) {
     [IO.File]::WriteAllLines((Cfg $r), [string[]]$lines)
 }
 function Start-One($rig, [string[]]$a) {
-    Wait-BesideUser $rig low
-    $offset = (Get-Item (Join-Path (Get-ItemProperty HKCU:\Software\Valve\Steam).SteamPath "logs\console_log.txt")).Length
     $run = New-RunId
     Clear-RigSaves $rig; Clear-RigLog $rig
     Start-RigGame $rig (@(Get-RigGraphicsArgs low) + @("-coop_run", $run) + $a)
-    $p = Get-Mine | Where-Object { $_.Path -eq "$rig\Menace.exe" } | Select-Object -First 1
-    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$GameDir\_Tools\Watch-YieldToMain.ps1`"", '-RigPid', $p.Id, '-StartOffset', $offset, '-Log', "`"$yield`""
     if (-not (Wait-SaveGuard $rig $run)) { throw "$(Split-Path $rig -Leaf) did not prove its save guard" }
 }
 function Wait-Line($r, $pattern, $minutes) {
@@ -85,7 +81,7 @@ finally {
     $after = Get-Saves
     $c = @(@($saves.Keys) + @($after.Keys) | Sort-Object -Unique | Where-Object { $saves[$_] -ne $after[$_] })
     if ($c.Count) { "SHARED SAVES CHANGED: $($c -join ', ')" } else { "shared saves unchanged: $($saves.Count)" }
-    if ((Test-Path $yield) -and (Select-String $yield -Pattern "rig pid \d+ closed" -Quiet)) { Get-Content $yield | Select-Object -Last 4; $code = 2 }
+    $y = Get-Yield; if ($y) { "YIELDED: $y"; $code = 2 }
 }
 # Handovers to each side against the sounds that played, before and after the press.
 foreach ($i in 1, 2) {
