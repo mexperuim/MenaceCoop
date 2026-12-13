@@ -277,11 +277,42 @@ internal static class EquipmentSync
     private static int _requestNo;
     private static readonly System.Collections.Generic.Dictionary<int, int> _lastSent = new();
 
+    // Client: default items the game made during this click. "Strip" makes a new
+    // carbine BEFORE it frees the one worn, so the change cancels out, the host
+    // makes none, and one is left over here: drop it.
+    private static readonly System.Collections.Generic.List<string> _made = new();
+
+    internal static void NoteMade(BaseItem item)
+    {
+        if (Probing > 0 || !InOwnLoadoutClick) return;
+        var id = item.TryCast<Item>()?.GetID();
+        if (id != null) _made.Add(id);
+    }
+
+    private static void DropSpares(System.Collections.Generic.List<(int idx, string id, int index, bool place)> sent)
+    {
+        if (_made.Count == 0) return;
+        var made = new System.Collections.Generic.List<string>(_made);
+        _made.Clear();
+        foreach (var o in sent) if (o.place) made.Remove(o.id);   // the host makes this one too
+        StrategyMirror.Applying = true;
+        try
+        {
+            foreach (var id in made)
+            {
+                var spare = FreeItem(id);
+                if (spare != null) StrategyState.Get().OwnedItems.RemoveItem(spare.Cast<BaseItem>());
+            }
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[EQUIP] dropping a spare failed: {e.Message}"); }
+        finally { StrategyMirror.Applying = false; }
+    }
+
     // The outermost equipment click finished: send its net effect.
     internal static void EndClick()
     {
         if (InClick > 0) InClick--;
-        if (InClick > 0 || _clickOps.Count == 0) return;
+        if (InClick > 0 || (_clickOps.Count == 0 && _made.Count == 0)) return;
         var ops = new System.Collections.Generic.List<(int idx, string id, int index, bool place)>(_clickOps);
         _clickOps.Clear();
         // A take-off and put-back of the same item on the same unit cancels out.
@@ -289,6 +320,7 @@ internal static class EquipmentSync
             for (int j = i + 1; j < ops.Count; j++)
                 if (ops[i].idx == ops[j].idx && ops[i].id == ops[j].id && ops[i].place != ops[j].place)
                 { ops.RemoveAt(j); ops.RemoveAt(i); i = -1; break; }
+        DropSpares(ops);
         // One request per unit: the host does all of it or none of it.
         foreach (var unit in System.Linq.Enumerable.GroupBy(ops, o => o.idx))
         {

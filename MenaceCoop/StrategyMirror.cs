@@ -414,8 +414,8 @@ internal static class StrategyMirror
 
     // ---- host -> guest sends ---------------------------------------------
 
-    internal static void SendVar(int var, int value, bool absolute)
-        => CoopNet.Send(new CoopMsg { T = "svar", Prm = var, Seed = value, MIdx = absolute ? 1 : 0 });
+    internal static void SendVar(StrategyVars var, int value)
+        => CoopNet.Send(new CoopMsg { T = "svar", Prm = (int)var, Seed = value });
 
     // Prm codes for "sitem": 0 owned-add, 1 owned-remove, 2 market-add, 3 market-remove
     internal static void SendItem(int op, string templateName)
@@ -542,8 +542,7 @@ internal static class StrategyMirror
             var v = (StrategyVars)m.Prm;
             // invokeEvent: true so the game's own listeners (top bar, screens)
             // refresh; notifications: false to avoid double popups.
-            if (m.MIdx == 1) strat.SetVar(v, m.Seed, false, true, false);
-            else strat.ChangeVar(v, m.Seed, false, true, false);
+            strat.SetVar(v, m.Seed, false, true, false);
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[STRAT] var apply failed: {e.Message}"); }
         finally { Applying = false; }
@@ -854,13 +853,8 @@ internal static class StrategyMirrorPatches
     [HarmonyPrefix]
     private static bool GateChangeVar() => !StrategyMirror.BlockGuestMutation("var change");
 
-    [HarmonyPatch(typeof(StrategyState), nameof(StrategyState.ChangeVar))]
-    [HarmonyPostfix]
-    private static void MirrorChangeVar(StrategyVars _var, int _change)
-    {
-        if (!VarRelayAllowed()) return;
-        StrategyMirror.SendVar((int)_var, _change, absolute: false);
-    }
+    // ChangeVar is not relayed: it calls SetVar, which is. Relaying both gave the
+    // guest the new total AND the change on top (7 points became 14, rig 2026-12-13).
 
     [HarmonyPatch(typeof(StrategyState), nameof(StrategyState.SetVar))]
     [HarmonyPrefix]
@@ -868,10 +862,14 @@ internal static class StrategyMirrorPatches
 
     [HarmonyPatch(typeof(StrategyState), nameof(StrategyState.SetVar))]
     [HarmonyPostfix]
-    private static void MirrorSetVar(StrategyVars _var, int _rawValue)
+    private static void MirrorSetVar(StrategyState __instance, StrategyVars _var, int _rawValue)
     {
         if (!VarRelayAllowed()) return;
-        StrategyMirror.SendVar((int)_var, _rawValue, absolute: true);
+        StrategyMirror.SendVar(_var, _rawValue);
+        // SetVar counts these up itself, without another SetVar.
+        var total = _var == StrategyVars.PromotionPoints ? StrategyVars.PromotionPointsEarned
+                  : _var == StrategyVars.OciComponents ? StrategyVars.OciComponentsEarned : _var;
+        if (total != _var) StrategyMirror.SendVar(total, __instance.GetVarRaw(total));
     }
 
     // ---- owned items ------------------------------------------------------
@@ -895,6 +893,7 @@ internal static class StrategyMirrorPatches
     [HarmonyPostfix]
     private static void MirrorAddItem(BaseItemTemplate _itemTemplate, BaseItem __result)
     {
+        if (__result != null) EquipmentSync.NoteMade(__result);
         if (EquipmentSync.Probing > 0 || !HostSending() || _itemTemplate == null || __result == null) return;
         StrategyMirror.SendItem(0, _itemTemplate.name);
     }

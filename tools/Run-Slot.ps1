@@ -1,7 +1,7 @@
 <# M1 + M2 on the lowest graphics, also beside the user's game (_Tools\Beside-User.ps1, Watch-YieldToMain.ps1).
    -Mode loop : missions in a row from coop_start, each left after round 2 (#107)
    -Mode evac : the evac mission of coop_mid played until every squad is lost (#106, #105)
-   -Mode loadout : both players change equipment at once, the host is paid and buys (#109, #108), then one mission (LoadoutLab.cs)
+   -Mode loadout : both players change equipment at once, the host is paid and buys (#109, #108); ends before the battle (LoadoutLab.cs)
    Logs: _runs\<mode>-<stamp>\. Closes only MenaceM1/M2. Exit 2 = closed by the yield tool: start it again. #>
 param([ValidateSet("loop", "evac", "loadout")][string]$Mode = "loop", [int]$Missions = 3, [int]$Minutes = 10)
 $ErrorActionPreference = "Stop"
@@ -20,7 +20,7 @@ $save = if ($Mode -ne "evac") { "coop_start" } else { "coop_mid" }
 Assert-CurrentSave "$repo\testsave\$save.save" $rigs[0]
 $settings = Get-SharedSettings; $saves = Get-Saves
 $out = "$repo\_runs\$Mode-$(Get-Date -Format 'yyyy-MM-dd-HHmmss')"; New-Item -ItemType Directory $out | Out-Null
-$yield = "$out\yield.log"; $why = "time is up"; $code = 0
+$yield = "$out\yield.log"; $why = "time is up"; $code = 0; $card = ""
 function Start-One($rig, [string[]]$a) {
     Wait-BesideUser $rig low
     $console = Join-Path (Get-ItemProperty HKCU:\Software\Valve\Steam).SteamPath "logs\console_log.txt"
@@ -50,7 +50,12 @@ try {
         Start-Sleep 5
         if ((Get-Mine).Count -lt 2) { $why = "a game exited"; break }
         $t = Read-Log $rigs[0]; $g = Read-Log $rigs[1]
+        if (-not $card -and $g -match 'LOADLAB\].*stock start|TURN\]|Old battle') {     # one reading while everybody is in a game
+            $n = @(Get-Process Menace -ErrorAction SilentlyContinue).Count; $b = Get-CardBusy 10
+            $card = "$n games: card $($b.Total) % busy, $(Get-GpuFree) MB graphics memory free"; $card
+        }
         if ($Mode -eq "loop" -and [regex]::Matches($g, 'Old battle removed').Count -ge $Missions) { $why = "$Missions battles left"; Start-Sleep 20; break }
+        if ($Mode -eq "loadout" -and $t -match 'LOADLAB\].*host: DONE') { $why = "equipment test done"; Start-Sleep 5; break }
         if ($Mode -eq "evac" -and $t -match 'screen -> MissionResult') { $why = "result screen"; Start-Sleep 15; break }
         if ($t -match 'UIAUTO\] STOPPING') { $why = "autopilot stopped"; break }
     }
