@@ -242,8 +242,28 @@ internal static class CoopNet
 #else
     internal static bool SteamSelfTest => false;
 #endif
-    private static int SteamSendChannel => SteamSelfTest ? (Mode == CoopMode.Host ? 11 : 10) : 0;
-    private static int SteamReadChannel => SteamSelfTest ? (Mode == CoopMode.Host ? 10 : 11) : 0;
+#if COOP_DEVTOOLS
+    // A SECOND GUEST on the same account gets its own pair of channels, and on the
+    // host an id of its own (ours + 1), so the host has two separate Steam players.
+    internal static int DevGuest;               // guest: 0 = first, 1 = second
+    internal static ulong DevSecondId;          // host: the second guest's made-up id; 0 = one guest
+    // Play 5.4.1: its 32 bit clock, its deaf guest, its single hello (-coop_oldsteam).
+    internal static bool DevOld;
+    private static readonly int[] _selfChannels = { 10, 12 };
+    private static int[] HostReadChannels => SteamSelfTest ? _selfChannels : _channel0;
+    private static int SteamReadChannel => SteamSelfTest ? 11 + 2 * DevGuest : 0;
+    private static int SendChannel(ulong to) => !SteamSelfTest ? 0
+        : Mode == CoopMode.Host ? (to == DevSecondId ? 13 : 11) : 10 + 2 * DevGuest;
+    private static ulong RealId(ulong id) => SteamSelfTest && id == DevSecondId ? id - 1 : id;
+    private static bool DevHits(ulong id) => id == DevSecondId;     // faults are for the second guest only
+#else
+    private const bool DevOld = false;
+    private const int SteamReadChannel = 0;
+    private static int[] HostReadChannels => _channel0;
+    private static int SendChannel(ulong to) => 0;
+    private static ulong RealId(ulong id) => id;
+#endif
+    private static readonly int[] _channel0 = { 0 };
     // DEV: pretend Windows has been up this many milliseconds longer (-coop_uptime).
     internal static long DevUptimeMs;
     // 64 BIT, NEVER Environment.TickCount. That one is negative while Windows has
@@ -251,8 +271,9 @@ internal static class CoopNet
     // it). Against a last ping of 0 "more than 2 s ago" was then never true: a guest
     // on such a PC sent no ping and accepted no session, and sat in the lobby for
     // ever while everyone else got in.
-    private static long TickNow() => Environment.TickCount64 + DevUptimeMs;
+    private static long TickNow() => DevOld ? unchecked((int)(Environment.TickCount64 + DevUptimeMs)) : Environment.TickCount64 + DevUptimeMs;
     private const long Never = long.MinValue / 2;
+    private static long NoPingYet => DevOld ? 0 : Never;
     private static long _lastPingAt = Never;
     private static long _lastStateCheckAt = Never;
     private static long _steamConnectedAt;      // client: when the host's first packet came
@@ -277,7 +298,7 @@ internal static class CoopNet
         _steamActive = true;
         _steamErrorLogged = false;
         _steamSendFailures = 0;
-        _lastPingAt = Never;
+        _lastPingAt = NoPingYet;
         _lastStateCheckAt = Never;
         _waits.Clear();
         _noted.Clear();
@@ -321,7 +342,7 @@ internal static class CoopNet
         if (!_waits.TryGetValue(id, out var w)) _waits[id] = w = new Wait { Since = now, CheckAt = now + 5000, ReportAt = now + 10000 };
         if (now < w.CheckAt) return;
         w.CheckAt = now + 5000;
-        bool known = Steamworks.SteamNetworking.GetP2PSessionState(new Steamworks.CSteamID(id), out var st);
+        bool known = Steamworks.SteamNetworking.GetP2PSessionState(new Steamworks.CSteamID(RealId(id)), out var st);
         int error = known ? st.m_eP2PSessionError : 0;
         long secs = (now - w.Since) / 1000;
         if (error != 0)
@@ -415,11 +436,11 @@ internal static class CoopNet
                 // that, it lost us (Steam told only the host, or it started over) and
                 // both sides would wait for ever. Start over, as a closed socket would:
                 // leaving here lets one frame pass with the connection down.
-                if (now - _steamConnectedAt > 10000)
+                if (!DevOld && now - _steamConnectedAt > 10000)
                 {
                     Plugin.Logger.LogWarning("[NET] The host is handshaking again: it lost the connection to us; reconnecting");
                     _connected = false;
-                    _lastPingAt = Never;
+                    _lastPingAt = NoPingYet;
                     Status = "Steam: connection lost, retrying...";
                     return;
                 }
@@ -438,7 +459,7 @@ internal static class CoopNet
                         _connected = false;
                         Status = "Steam: connection lost, retrying...";
                         CloseSteamSession(_partnerSteamId);
-                        _lastPingAt = Never; // resume handshake pings
+                        _lastPingAt = NoPingYet; // resume handshake pings
                     }
                 }
             }
@@ -467,8 +488,8 @@ internal static class CoopNet
     {
         var payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(msg));
         bool ok = Steamworks.SteamNetworking.SendP2PPacket(
-            new Steamworks.CSteamID(to), payload, (uint)payload.Length,
-            Steamworks.EP2PSend.k_EP2PSendReliable, SteamSendChannel);
+            new Steamworks.CSteamID(RealId(to)), payload, (uint)payload.Length,
+            Steamworks.EP2PSend.k_EP2PSendReliable, SendChannel(to));
         if (ok || msg.T == "ping") return;
         _steamSendFailures++;
         if (_steamSendFailures <= 10 || _steamSendFailures % 100 == 0)
@@ -501,20 +522,24 @@ internal static class CoopNet
                 if (_steamPingAt.TryGetValue(id, out long at) && now - at < 2000) continue;
                 _steamPingAt[id] = now;
                 if (_waits.TryGetValue(id, out var wait)) wait.Pings++;
-                var cid = new Steamworks.CSteamID(id);
+                var cid = new Steamworks.CSteamID(RealId(id));
                 Steamworks.SteamNetworking.AcceptP2PSessionWithUser(cid);
 #if COOP_DEVTOOLS
-                if (DevLoseHello) continue;
+                if (DevLoseHello && DevHits(id)) continue;
 #endif
                 SteamSend(new CoopMsg { T = "ping", Ver = Plugin.PluginVersion }, id);
             }
 
-            while (Steamworks.SteamNetworking.IsP2PPacketAvailable(out uint size, SteamReadChannel))
+            foreach (int channel in HostReadChannels)
+            while (Steamworks.SteamNetworking.IsP2PPacketAvailable(out uint size, channel))
             {
                 var buf = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>(size);
-                if (!Steamworks.SteamNetworking.ReadP2PPacket(buf, size, out uint msgSize, out Steamworks.CSteamID remote, SteamReadChannel))
+                if (!Steamworks.SteamNetworking.ReadP2PPacket(buf, size, out uint msgSize, out Steamworks.CSteamID remote, channel))
                     break;
                 ulong rid = remote.m_SteamID;
+#if COOP_DEVTOOLS
+                if (channel == 12) rid++;       // the second guest of a self test
+#endif
                 if (!_steamAllowed.Contains(rid))                    // strangers are ignored
                 {
                     NoteOnce("stranger " + rid, $"[NET] Ignoring {rid}: not in our Steam lobby and not listed in PartnerSteamId");
@@ -560,7 +585,7 @@ internal static class CoopNet
                     // hello never arrived (they left and came back while it was under
                     // way). We do not ping a player who has a link, so without
                     // this nobody would ever speak first again.
-                    else if (now - link.GreetedAt > 3000)
+                    else if (!DevOld && now - link.GreetedAt > 3000)
                     {
                         if (link.GreetedAt != 0)
                         {
@@ -582,7 +607,7 @@ internal static class CoopNet
                 while (link.Out.TryDequeue(out var m))
                 {
 #if COOP_DEVTOOLS
-                    if (DevLoseHello && m.T == "hello") { DevLoseHello = false; Plugin.Logger.LogInfo("[NET] [DEVTOOLS] our hello is lost"); continue; }
+                    if (DevLoseHello && DevHits(link.SteamId) && m.T == "hello") { DevLoseHello = false; Plugin.Logger.LogInfo("[NET] [DEVTOOLS] our hello is lost"); continue; }
 #endif
                     SteamSend(m, link.SteamId);
                 }

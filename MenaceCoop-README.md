@@ -1,9 +1,15 @@
-﻿# MenaceCoop v5.4.1 (MelonLoader)
+﻿# MenaceCoop v5.4.2 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.4.2
+Tested on MENACE v0.8.1. Everyone in the session must update.
+- Fixed: a friend could stay stuck on "connecting" after entering the Steam lobby if their PC had been on for more than 24 days. Shutting Windows down does not always reset that time; a restart does.
+- Fixed: a friend whose connection dropped could stay stuck on "connecting" for ever. They now reconnect by themselves.
+- Added: if Steam cannot connect two PCs, the co-op panel now shows Steam's reason, and the mod keeps trying.
 
 ## What's new in v5.4.1
 Tested on MENACE v0.8.1. **Everyone in the session must update:** this version and older ones

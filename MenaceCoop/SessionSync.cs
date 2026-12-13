@@ -388,6 +388,7 @@ internal static class SessionSync
     // disconnects -- or a person presses STOP WAITING.
     private static readonly System.Collections.Generic.HashSet<int> _syncPending = new();
     private static float SyncSentAt = -1f;
+    internal static bool DevSynced;     // a sync has been confirmed by everyone once (SteamLobby's self test)
 
     internal static bool SyncInFlight
     {
@@ -412,6 +413,7 @@ internal static class SessionSync
         _syncPending.Remove(seat);
         if (SyncInFlight) return false;
         SyncSentAt = -1f;
+        DevSynced = true;
         return true;
     }
 
