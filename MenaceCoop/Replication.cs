@@ -2418,15 +2418,15 @@ internal static class Replication
     }
 
     // ---- Native auto-end-turn settings ------------------------------------
-    // The game has its own "Auto end turns" (GeneralEndTurnOnLowAP) and "End
-    // turn on selecting unit" (GeneralEndTurnOnSelect). Forcing these OFF while
+    // The game has its own "Auto end turns" (GeneralEndTurnOnLowAP); game 0.8.2
+    // removed "End turn on selecting unit" (GeneralEndTurnOnSelect). Forcing it OFF while
     // connected is strictly better than gating EndTurn after the fact: the
     // engine never STARTS an auto-end, so there is no engine-timed turn end to
     // race and no reliance on "was there a click just now?" heuristics. The
     // player's own values are restored on disconnect, so single-player is
     // untouched.
     private static bool _turnSettingsForced;
-    private static bool _origEndTurnLowAP, _origEndTurnOnSelect;
+    private static bool _origEndTurnLowAP;
 
     internal static void EnforceTurnSettings()
     {
@@ -2437,15 +2437,12 @@ internal static class Replication
             if (want)
             {
                 _origEndTurnLowAP = BoolPlayerSettingExtensions.Get(BoolPlayerSetting.GeneralEndTurnOnLowAP);
-                _origEndTurnOnSelect = BoolPlayerSettingExtensions.Get(BoolPlayerSetting.GeneralEndTurnOnSelect);
                 BoolPlayerSettingExtensions.Set(BoolPlayerSetting.GeneralEndTurnOnLowAP, false);
-                BoolPlayerSettingExtensions.Set(BoolPlayerSetting.GeneralEndTurnOnSelect, false);
-                Plugin.Logger.LogInfo($"[TURN] Auto-end-turn forced OFF for co-op (your settings: lowAP={_origEndTurnLowAP}, onSelect={_origEndTurnOnSelect})");
+                Plugin.Logger.LogInfo($"[TURN] Auto-end-turn forced OFF for co-op (your settings: lowAP={_origEndTurnLowAP})");
             }
             else
             {
                 BoolPlayerSettingExtensions.Set(BoolPlayerSetting.GeneralEndTurnOnLowAP, _origEndTurnLowAP);
-                BoolPlayerSettingExtensions.Set(BoolPlayerSetting.GeneralEndTurnOnSelect, _origEndTurnOnSelect);
                 Plugin.Logger.LogInfo("[TURN] Auto-end-turn settings restored to your values");
             }
         }
