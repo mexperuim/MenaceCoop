@@ -1,8 +1,8 @@
 {
     "name":  "coop_start",
     "stage":  "Start",
-    "made":  "2026-12-11 19:08",
-    "gameVersion":  " v0.8.1+23859",
+    "made":  "2026-12-17 17:21",
+    "gameVersion":  " v0.8.2+24010",
     "saveVersion":  134,
     "initialSaveVersion":  134,
     "seed":  531188,
@@ -28,10 +28,10 @@
                               "operation.pirates_counterinsurgency on planet.dice"
                           ],
     "roster":  [
-                   "squad_leader.lim",
-                   "squad_leader.pike",
+                   "squad_leader.tech",
                    "squad_leader.darby",
-                   "squad_leader.tech"
+                   "squad_leader.greifinger",
+                   "squad_leader.carda"
                ],
     "factions":  {
                      "Dice":  "Known, trust level 0",
@@ -54,9 +54,9 @@
     "gameErrorsWhileMaking":  [
 
                               ],
-    "build":  "v0.8.1+23859",
+    "build":  "v0.8.2+24010",
     "rig":  "MenaceM1",
-    "sha256":  "E7F5E21833A724A541ACE9DB8AAD52A39B0D4A32E3539384ECD9377C574B3340",
+    "sha256":  "0CBE1AE5D537148C9F1B64CF18A8DD933B85BA1D9EBF03048116700339437351",
     "proven":  true,
     "proof":  "PASS: proved coop_start: it loads with no old-save warning and reaches a battle"
 }

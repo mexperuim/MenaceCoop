@@ -1,36 +1,36 @@
 {
     "name":  "coop_mid",
     "stage":  "Mid",
-    "made":  "2026-12-11 19:17",
-    "gameVersion":  " v0.8.1+23859",
+    "made":  "2026-12-17 17:28",
+    "gameVersion":  " v0.8.2+24010",
     "saveVersion":  134,
     "initialSaveVersion":  134,
     "seed":  728840,
     "difficulty":  "global_difficulty.normal",
     "campaignProgress":  20,
     "operationsFinished":  [
-                               "operation.pirates_counterinsurgency on planet.mock",
                                "operation.alien_wildlife_alien_infestation on planet.dice",
                                "operation.pirates_thwart_invasion on planet.backbone",
-                               "operation.alien_outbreak_in_colony on planet.backbone",
-                               "operation.alien_outbreak_in_colony on planet.backbone",
-                               "operation.rogue_army_turn_the_tide on planet.backbone",
-                               "operation.rogue_army_turn_the_tide on planet.dice",
-                               "operation.pirates_thwart_invasion on planet.backbone"
+                               "operation.pirates_counterinsurgency on planet.mock",
+                               "operation.alien_wildlife_alien_infestation on planet.backbone",
+                               "operation.pirates_thwart_invasion on planet.mock",
+                               "operation.rogue_army_turn_the_tide on planet.mock",
+                               "operation.rogue_army_turn_the_tide on planet.mock",
+                               "operation.alien_outbreak_in_colony on planet.backbone"
                            ],
-    "operationNow":  "operation.rogue_army_turn_the_tide",
-    "planet":  "planet.mock",
-    "client":  "story_faction.zayn_beecher",
-    "enemy":  "faction.rogue_army",
+    "operationNow":  "operation.pirates_thwart_invasion",
+    "planet":  "planet.dice",
+    "client":  "story_faction.dice",
+    "enemy":  "faction.pirates",
     "missions":  [
-                     "mission.rogue_army_raid_command_post",
-                     "mission.rogue_army_relief_outpost",
-                     "mission.rogue_army_mine_roads",
-                     "mission.rogue_army_delay",
-                     "mission.rogue_army_search_and_rescue_dropships",
-                     "mission.rogue_army_pow_rescue",
-                     "mission.rogue_army_defend_outpost",
-                     "mission.rogue_army_stop_marauders_medium_civ_base"
+                     "mission.pirate_city_exfil_hostages",
+                     "mission.pirate_city_reclaim_comm_center",
+                     "mission.pirates_crush_bridgehead",
+                     "mission.pirates_break_off_raid",
+                     "mission.pirates_high_value_target",
+                     "mission.pirates_defeat_pirate_forces",
+                     "mission.pirates_hunt_saboteurs",
+                     "mission.pirates_sabotage_supply_infrastructure"
                  ],
     "operationsOffered":  [
                               "operation.rogue_army_turn_the_tide on planet.mock",
@@ -38,19 +38,19 @@
                               "operation.alien_outbreak_in_colony on planet.backbone"
                           ],
     "roster":  [
-                   "squad_leader.lim",
                    "squad_leader.yaz",
+                   "squad_leader.pike",
                    "squad_leader.darby",
-                   "squad_leader.greifinger"
+                   "pilot.achilleas"
                ],
     "factions":  {
-                     "Dice":  "Known, trust level 2",
+                     "Dice":  "Known, trust level 1",
                      "Firan":  "Unknown, trust level 0",
                      "Jingwei":  "Known, trust level 2",
                      "Lurchen":  "Unknown, trust level 0",
                      "Tolimen":  "Unknown, trust level 0",
-                     "Unbent":  "Known, trust level 4",
-                     "ZBC":  "Known, trust level 0"
+                     "Unbent":  "Known, trust level 2",
+                     "ZBC":  "Known, trust level 4"
                  },
     "planets":  {
                     "planet.backbone":  "Menace presence 0",
@@ -64,9 +64,9 @@
     "gameErrorsWhileMaking":  [
                                   "Error: [AudioManager] Failed to grab music instance for MusicID \u0027(-1906925000): 1763521791\u0027"
                               ],
-    "build":  "v0.8.1+23859",
+    "build":  "v0.8.2+24010",
     "rig":  "MenaceM1",
-    "sha256":  "276E113861D1CC7EB66CA46F989814878AC7412D223FECC0FD2B5FA5A0003AF0",
+    "sha256":  "90C36FE34543002C84A20AA671DA81B3E6D173B9535B0E40163D7B9D9CAA201F",
     "proven":  true,
     "proof":  "PASS: proved coop_mid: it loads with no old-save warning and reaches a battle"
 }

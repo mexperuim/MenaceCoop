@@ -10,6 +10,13 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.5.4 - 2026-12-17 - MENACE v0.8.2
+
+For MENACE v0.8.2. Everyone in the session must update.
+- Game 0.8.2 removed the setting "End turn on selecting unit"; co-op no longer reads or sets it
+  ("Auto end turns" is still turned off while connected and restored afterwards).
+- Tested on 0.8.2: smoke, pass turn, rally, panic, ship support budget, strikes, acid spitter, twin-MG burst, rejoin.
+
 ## v5.5.3 - 2026-12-13 - MENACE v0.8.1
 
 Everyone in the session must update: players on different mod versions are refused.
