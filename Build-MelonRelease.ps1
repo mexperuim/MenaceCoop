@@ -21,7 +21,7 @@ if (-not $m) { throw "Could not read PluginVersion from MelonEntry.cs" }
 $ver = $m.Matches[0].Groups[1].Value
 
 # Only a game that loads OUR dll locks it: the co-op rigs (the build deploys there).
-# Other chats' rigs (MenaceA1, MenaceMO1, ...) run all day and lock nothing of ours.
+# Other test installs (MenaceA1, MenaceMO1, ...) load other mods and lock nothing of ours.
 if (Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\(MenaceM[1-4]|Menace2)\\Menace\.exe$' }) {
     throw "A co-op rig is running -- the DLL is locked and the build would silently ship the OLD one."
 }

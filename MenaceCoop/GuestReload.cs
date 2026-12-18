@@ -27,7 +27,7 @@ namespace MenaceCoop;
 //      (reinforcement budgets, faction changes, unloads, destroyed structures,
 //      objectives, ship-support uses) -- then its round and a full snapshot.
 //   4. The guest rolls its rounds forward with the engine's own NextRound (never
-//      m_Round: CLAUDE.md), which also rolls the same pinned reinforcement waves,
+//      m_Round: engine law), which also rolls the same pinned reinforcement waves,
 //      replays the journal, and applies the snapshot as a HARD restore twice.
 //   5. The guest reports ready through the normal handshake; the host resumes.
 //

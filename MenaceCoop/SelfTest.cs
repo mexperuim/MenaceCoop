@@ -86,7 +86,7 @@ internal static class SelfTest
     // _nextAction / _actions / LockoutOverride were the old brain's action
     // throttle and its lockout escape hatch. All three went with AutoPlay on
     // 2026-09-25: the throttle had no reader left, and a TIMED escape from turn
-    // control is the exact anti-pattern CLAUDE.md records from player reports --
+    // control is the exact anti-pattern player reports exposed --
     // deliberating is not idling, so handover is decided from board state, never
     // from a clock. MenaceAutoCombat paces itself.
 

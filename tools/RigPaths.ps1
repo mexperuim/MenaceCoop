@@ -42,7 +42,7 @@ function Clear-RigLog([string]$rig) {
     }
 }
 
-# ---- the user's game goes first (_Rules\RIGS.md) ----
+# ---- the user's game goes first ----
 # A checkout without the shared _Tools can still build; Start-RigGame refuses there.
 $RigTools = Join-Path $GameDir "_Tools"
 $HaveRigTools = Test-Path -LiteralPath (Join-Path $RigTools "Beside-User.ps1")

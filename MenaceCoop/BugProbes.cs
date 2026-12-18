@@ -17,8 +17,8 @@ namespace MenaceCoop;
 //   1. "an anti-tank drone, when used by a guest, does not cause damage"
 //      SuicideDroneHandler is a SkillEventHandler, not a spawned unit, so the
 //      ownership fix does not touch it. The suspicion is the unexplained
-//      `IsUsable=True IsUsableOn=True` refusal class already recorded in the
-//      handoff for launch_lrm5_indirect. PROBE: every effect handler's OnUse and
+//      `IsUsable=True IsUsableOn=True` refusal class already seen in
+//      testing for launch_lrm5_indirect. PROBE: every effect handler's OnUse and
 //      OnApply on both machines, with the user, the target and who owns it.
 //
 //   2. "reconnaissance drones do not reveal the fog of war to the other player"
@@ -37,8 +37,8 @@ namespace MenaceCoop;
 //
 // GATED ON A SETTING, DEFAULT OFF, AND STRIPPED BEFORE RELEASE. These are loud
 // by design: a probe that samples is a probe that misses the one event you needed.
-// Plugin.ProbeBugs must never ship enabled -- CLAUDE.md's rule about dev-harness
-// settings applies to this file exactly.
+// Plugin.ProbeBugs must never ship enabled -- the rule that dev-harness
+// settings never ship enabled applies to this file exactly.
 internal static class BugProbes
 {
     internal static bool On => Plugin.ProbeBugs != null && Plugin.ProbeBugs.Value;

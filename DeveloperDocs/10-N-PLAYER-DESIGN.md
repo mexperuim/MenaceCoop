@@ -1,7 +1,7 @@
 # MenaceCoop — architecture plan for N players
 
-Written by the **review chat**. Forward-looking design, not bug work. Proposals
-only — the implementation chat owns the source.
+Forward-looking design, not bug work. Proposals only; the source code is the
+authority.
 
 **Objectives this serves** (user, 2026-09-27): MelonLoader (done — ships as v4.0.0), and
 **more than two players**. Planned now, deliberately,
@@ -87,7 +87,7 @@ Checked, because it bounds the design:
   reconcile. (Keep it that way; per-player fog would be a large new divergence
   surface for little gain.)
 - **The engine alternates one player activation with one AI activation**
-  (`CLAUDE.md` engine law). Control order *among* players is entirely mod-decided,
+  (see 04-ENGINE-LAWS.md). Control order *among* players is entirely mod-decided,
   so N-way turn passing is a scheduling choice, not an engine fight.
 - **Casualties leave `GetActors()` for `GetDeadActors()`**, and downed units move to
   an orphan faction — so identity must not be derived from faction or list index.
@@ -114,9 +114,9 @@ failure mode to design around.
 
 ### Phase 0 — `PlayerId` at N=2 (behaviour-preserving)
 
-**Revised after review by the implementation chat, who corrected five points.**
-Their corrections are incorporated below and materially improve the phase; the
-notes marked *(review)* are this chat's response to them.
+**Revised after a code review that corrected five points.**
+The corrections are incorporated below and materially improve the phase; the
+notes marked *(review)* respond to them.
 
 **Timing is fixed by the user:** MelonLoader ships first as v4.0.0; Phase 0 is the
 first v5 work, after v4 ships and after the 2×2 experiment.

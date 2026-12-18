@@ -35,7 +35,7 @@ namespace MenaceCoop;
 //
 // DELIBERATELY NOT RELAYED: RefillRemainingUses. A refill is derived state (it
 // follows from the operation/mission transition, which both machines take from
-// the same synced save), and CLAUDE.md's rule is to relay causes, not derived
+// the same synced save), and the design rule is to relay causes, not derived
 // state. Relaying refills would also race with the local refill and could hand a
 // player more uses than the operation allows -- the same bug in the other
 // direction.

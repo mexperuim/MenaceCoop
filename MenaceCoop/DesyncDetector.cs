@@ -378,7 +378,7 @@ internal static class DesyncDetector
     // pristine. That matters here because the engine REMOVES a casualty from
     // GetActors() and parks it in GetDeadActors(), so every slot index after it
     // shifts down -- the same index != identity trap that GetElements() sets
-    // (see the engine laws in CLAUDE.md). An actor already holding an id is
+    // (see DeveloperDocs/04-ENGINE-LAWS.md). An actor already holding an id is
     // never re-derived, so a later shift cannot disturb it; what a shift would
     // corrupt is a FIRST assignment made after casualties, on a board the two
     // machines have depleted differently. PristineBoard() below detects exactly
