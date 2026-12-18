@@ -514,6 +514,10 @@ internal static class UiAutopilot
                 //
                 // Coverage is the entire point of looping, so when it is on the
                 // rotating path goes first.
+#if COOP_DEVTOOLS
+                // Before the loop branch: with loop missions on, mgburst never got its tank (2026-12-17).
+                if (CoopNet.Mode == CoopMode.Host && DebugSync.Has("mbt")) VehicleSlotProbe.MbtSetup();
+#endif
                 if (Plugin.SelfTestLoopMissions?.Value ?? false)
                 {
                     OpenFirstMissionDirectly();
@@ -522,9 +526,6 @@ internal static class UiAutopilot
                 // v0.7.15: the button exists before any mission is picked, and
                 // pressing it then throws inside the game's own handler (r85).
                 var selectScreen = TopScreenAs<MissionSelectUIScreen>();
-#if COOP_DEVTOOLS
-                if (CoopNet.Mode == CoopMode.Host && DebugSync.Has("mbt")) VehicleSlotProbe.MbtSetup();
-#endif
                 if (selectScreen?.m_SelectedPoi != null
                     && Press(selectScreen.m_MissionDetailsWindow?.m_PlanMissionButton, "PlanMission")) return;
                 OpenFirstMissionDirectly();
