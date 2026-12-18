@@ -1079,7 +1079,7 @@ are known to differ it says so instead of pretending it can help.
 decompiled from a different build, so the staleness check passed forever. The
 decompile was from 16 Jul; the game updated 20 Aug. The index confidently listed
 `Mission.MapgenTemplates`, which the shipped build does not have. The header now
-carries both dates and prints a `*** STALE ***` banner, and `CLAUDE.md` records
+carries both dates and prints a `*** STALE ***` banner, and the engine laws record
 that interop -- not the decompile -- is authoritative.
 
 ---

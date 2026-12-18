@@ -12,8 +12,8 @@
     no longer built here and MenaceCoop\*.cs is no longer kept BepInEx-clean.
 
     NO DOUBLE HYPHEN IN THIS COMMENT. It is invalid XML and breaks the build
-    outright (MSB4025). CLAUDE.md records the same trap for
-    Menace\Directory.Build.props, where it breaks every project at once.
+    outright (MSB4025). The same trap applies to the
+    parent Directory.Build.props, where it breaks every project at once.
 
     Plugin.cs and InstallHygiene.cs went with it: MelonEntry.cs and
     InstallHygieneMelon.cs are now the only entry point and the only hygiene

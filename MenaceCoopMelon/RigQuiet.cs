@@ -4,7 +4,7 @@ using Il2CppMenace.UI;
 
 namespace MenaceCoop;
 
-// RIGS SKIP CUTSCENES AT ONCE AND MAKE NO SOUND (user, 2026-12-11; root CLAUDE.md).
+// RIGS SKIP CUTSCENES AT ONCE AND MAKE NO SOUND (dev rule, 2026-12-11).
 // Dev builds on a dev rig only. -coop_sound keeps the sound for a test about sound.
 internal static class RigQuiet
 {

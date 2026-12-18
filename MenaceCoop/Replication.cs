@@ -512,8 +512,8 @@ internal static class Replication
         // that had been locked out "too long" act anyway. It was set by a TIMER in
         // the old brain, and that brain is gone (2026-09-25). Deleting it is a
         // no-op -- the compiler confirmed the flag was never assigned, so this
-        // branch had been unreachable -- and it is the right no-op: CLAUDE.md
-        // records from player reports that a timed handover fires on people who
+        // branch had been unreachable -- and it is the right no-op: player reports
+        // showed that a timed handover fires on people who
         // are simply thinking. Lockout is answered from board state instead: the
         // moment a player has nothing left to move, their partner gets control.
         if (TurnControl.Active && !TurnControl.IsMyTurn)

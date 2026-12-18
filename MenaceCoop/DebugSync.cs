@@ -1441,7 +1441,7 @@ internal static class DebugSync
             }
             return;
         }
-        // "grenades" (for the AutoCombat chat, user request 2026-09-26): the test
+        // "grenades" (for MenaceAutoCombat testing, requested 2026-09-26): the test
         // campaign's squads carry none. At round 2, one host and one guest
         // infantry squad get the frag grenade (pirates use it, so its template is
         // loaded) and the AT bundle if this campaign has loaded that one too.

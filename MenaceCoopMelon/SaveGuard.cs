@@ -17,7 +17,7 @@ namespace MenaceCoop;
 // All of it asks GetAndCreateUserDataFolderPath("Saves"), so THAT is redirected, to
 // <rig>\UserData\coop_rigsaves. Every rig has its own UserData, so a guest can only
 // have the host's save if the transfer really delivered it.
-// (0.8.1 game code as read by OVERLORD; approach from _Tools\TestSaveMaker\Guard.cs.)
+// (based on the 0.8.1 game code.)
 //
 // NOT GetAndCreateSaveFileFolderPath: rewriting that crashed PvP on 0.7.14. This one
 // also rewrites a string result, so it counts as unproven until a run has shown it.
