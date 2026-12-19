@@ -259,6 +259,16 @@ internal static class Replication
         // both machines must keep simulating those themselves.
         if (!ApplyingRemote && victim != null && InPartnersHit) return true;
 
+        // ...AND INSIDE A REPLAY, A HIT THAT IS NOT OURS STAYS NOT OURS (#39, r184).
+        // The host's skip of a panicked squad, replayed here, ran the turn end and
+        // with it an acid tick: ApplyingRemote was set, so neither check above nor
+        // the one below applied and the tick landed on this machine on top of the
+        // host's own. An "ehp"/"edie" packet never writes from inside a hit
+        // (OnDamageReceived), so the hit depth tells the two apart.
+        if (ApplyingRemote && CoopNet.Mode == CoopMode.Guest && victim != null
+            && _hitDepth > 0 && InPartnersHit)
+            return true;
+
         // ON THE GUEST, DAMAGE TO A PLAYER UNIT IS ALWAYS THE HOST'S TO DECIDE.
         //
         // Everything that shoots a player unit is enemy AI, and AI runs only on the
@@ -5684,6 +5694,7 @@ internal static class ReplicationPatches
     private static void BattleStartRendezvous(TacticalManager __instance)
     {
         if (__instance.GetRound() != 0) return;
+        if (!BattleSave.Restoring) Ownership.SetSavedSplit(null, null);   // another battle's split
         if (!CoopNet.Connected)
         {
             if (CoopNet.Mode == CoopMode.Host) SessionSync.OnHostBattleStartedAlone();   // #57

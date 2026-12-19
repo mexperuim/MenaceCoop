@@ -507,7 +507,7 @@ internal static class DelayedOffmapSync
     internal static void AfterSchedule(DelayedOffmapAbilities d)
     {
         _inSchedule = false;
-        if (!CoopNet.Connected || d?.m_Abilities == null) return;
+        if (_rebuilding || !CoopNet.Connected || d?.m_Abilities == null) return;
         var list = d.m_Abilities;
         if (CoopNet.Mode == CoopMode.Host)
         {
@@ -549,6 +549,134 @@ internal static class DelayedOffmapSync
         float mine = a.m_ReqUnitsFinishedTurnPct;
         a.m_ReqUnitsFinishedTurnPct = req;
         Plugin.Logger.LogInfo(System.FormattableString.Invariant($"[OCI] Adopted host's requirement for #{i} '{tmpl}': {mine:R} -> {req:R}"));
+    }
+
+    // PENDING ABILITIES ACROSS A RELOAD (BUGS.md #36).
+    //
+    // A reload, rejoin or resume regenerates the battle, and a turret or drop still
+    // on its way is in neither the battle-start save nor the journal. So the host
+    // describes its list, and the new board schedules the same abilities and takes
+    // over their progress. From there the host's ticks drive them as usual.
+    internal const string PendingMsg = "ocipend";
+    private static bool _rebuilding;
+    internal static bool Rebuilding => _rebuilding;
+
+    internal static CoopMsg BuildPending()
+    {
+        try
+        {
+            var tm = Il2CppMenace.Tactical.TacticalManager.Get();
+            var list = tm?.GetDelayedOffmapAbilities()?.m_Abilities;
+            if (list == null || list.Count == 0) return null;
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < list.Count; i++)
+            {
+                var a = list[i];
+                var p = a?.GetTargetTile()?.GetTilePos();
+                if (a == null || p == null) continue;
+                int fac = -1, slot = -1;
+                if (a.IsAI() && !FindEnemySlot(tm, a, out fac, out slot))
+                {
+                    Plugin.Logger.LogWarning($"[OCI] Pending enemy '{TemplateOf(a)}' has no owner here -- not carried over");
+                    continue;
+                }
+                var tiles = new System.Text.StringBuilder();
+                var at = a.m_AffectedTiles;
+                for (int t = 0; at != null && t < at.Count; t++)
+                {
+                    var q = at[t]?.GetTilePos();
+                    if (q != null) tiles.Append($"{q.Value.x},{q.Value.y}/");
+                }
+                sb.Append(System.FormattableString.Invariant(
+                    $"{fac};{slot};{a.GetOffmapAbilityInstanceId()};{a.GetInstance()?.TemplateId};{p.Value.x};{p.Value.y};{(int)a.m_CurrentState};{a.m_ProgressInRounds};{a.m_ProgressPercentage:R};{a.m_ReqUnitsFinishedTurnPct:R};{a.m_AbilityUseInstanceId};{a.m_Repetitions};{(a.m_IsRepetition ? 1 : 0)};{tiles}|"));
+            }
+            return sb.Length == 0 ? null : new CoopMsg { T = PendingMsg, Data = sb.ToString() };
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[OCI] Describing the pending abilities threw: {e.GetType().Name}: {e.Message}"); return null; }
+    }
+
+    private static bool FindEnemySlot(Il2CppMenace.Tactical.TacticalManager tm, DelayedOffmapAbility a, out int fac, out int slot)
+    {
+        fac = slot = -1;
+        var inst = a.GetInstance();
+        for (int f = 0; inst != null && f < 16; f++)
+        {
+            Il2CppSystem.Collections.Generic.List<Il2CppTactical.AI.EnemyOffmapAbility> list = null;
+            try { list = tm.GetFaction(f)?.TryCast<Il2CppMenace.Tactical.AI.AIFaction>()?.GetOffmapAbilities()?.m_AvailableOffmapAbilities; } catch { }
+            for (int i = 0; list != null && i < list.Count; i++)
+                if (list[i]?.OffmapAbility != null && list[i].OffmapAbility.Pointer == inst.Pointer) { fac = f; slot = i; return true; }
+        }
+        return false;
+    }
+
+    internal static void RebuildPending(CoopMsg m)
+    {
+        var tm = Il2CppMenace.Tactical.TacticalManager.Get();
+        var d = tm?.GetDelayedOffmapAbilities();
+        if (d?.m_Abilities == null || string.IsNullOrEmpty(m?.Data)) return;
+        _schedPending.Clear();
+        if (d.m_Abilities.Count > 0)
+        {
+            Plugin.Logger.LogWarning($"[OCI] This board already has pending abilities -- the host's are not added | {Describe()}");
+            return;
+        }
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        int next = d.m_NextUseInstanceId;
+        foreach (var part in m.Data.Split('|', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = part.Split(';');
+            if (f.Length != 14) continue;
+            bool prev = Replication.ApplyingRemote;
+            _rebuilding = true;
+            Replication.ApplyingRemote = true;
+            try
+            {
+                int fac = int.Parse(f[0]), slot = int.Parse(f[1]);
+                var tile = Replication.GetTileAt(int.Parse(f[4]), int.Parse(f[5]));
+                int before = d.m_Abilities.Count;
+                if (tile != null && fac >= 0)
+                {
+                    var ai = tm.GetFaction(fac)?.TryCast<Il2CppMenace.Tactical.AI.AIFaction>()?.GetOffmapAbilities();
+                    var avail = ai?.m_AvailableOffmapAbilities;
+                    if (avail != null && slot < avail.Count && avail[slot]?.OffmapAbility?.TemplateId == f[3])
+                        ai.ScheduleOffmapAbilityUse(avail[slot], tile);
+                }
+                else if (tile != null)
+                {
+                    var inst = OffmapSync.Resolve(Il2CppMenace.States.StrategyState.Get()?.ActiveOffmapAbilities, int.Parse(f[2]), f[3]);
+                    // Scheduled directly, so it costs no use: that is in the budget already.
+                    if (inst != null) d.Schedule(inst, new OffmapAbilityAction(inst).GetSkill(), tile);
+                }
+                if (d.m_Abilities.Count != before + 1)
+                {
+                    Plugin.Logger.LogWarning($"[OCI] Pending '{f[3]}' at ({f[4]},{f[5]}) could not be scheduled on this board");
+                    continue;
+                }
+                var a = d.m_Abilities[before];
+                a.m_CurrentState = (DelayedOffmapAbilityState)int.Parse(f[6]);
+                a.m_ProgressInRounds = int.Parse(f[7]);
+                a.m_ProgressPercentage = float.Parse(f[8], inv);
+                a.m_ReqUnitsFinishedTurnPct = float.Parse(f[9], inv);
+                a.m_AbilityUseInstanceId = int.Parse(f[10]);
+                a.m_Repetitions = int.Parse(f[11]);
+                a.m_IsRepetition = f[12] == "1";
+                next = Math.Max(next, a.m_AbilityUseInstanceId + 1);
+                if (f[13].Length > 0 && a.m_AffectedTiles != null)
+                {
+                    a.m_AffectedTiles.Clear();
+                    foreach (var xy in f[13].Split('/', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var q = xy.Split(',');
+                        var t = Replication.GetTileAt(int.Parse(q[0]), int.Parse(q[1]));
+                        if (t != null) a.m_AffectedTiles.Add(t);
+                    }
+                }
+            }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[OCI] Rebuilding pending '{f[3]}' threw: {e.GetType().Name}: {e.Message}"); }
+            finally { _rebuilding = false; Replication.ApplyingRemote = prev; }
+        }
+        d.m_NextUseInstanceId = Math.Max(d.m_NextUseInstanceId, next);
+        Plugin.Logger.LogInfo($"[OCI] Pending abilities rebuilt | {Describe()}");
     }
 
     internal static string Describe()
@@ -597,7 +725,7 @@ internal static class DelayedOffmapSync
     private static int _updLogged, _updBlocked;
     private static string _updBefore;
 
-    private static bool Nested => _pending != null || Applying || _inSchedule || _inRoundStart || OffmapStrikeSync.Replaying;
+    private static bool Nested => _pending != null || Applying || _inSchedule || _inRoundStart || _rebuilding || OffmapStrikeSync.Replaying;
 
     internal static void EndRoundStart() => _inRoundStart = false;
 

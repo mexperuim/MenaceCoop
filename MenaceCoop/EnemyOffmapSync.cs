@@ -25,7 +25,7 @@ internal static class EnemyOffmapSync
 
     internal static bool BeforeSchedule(AIOffmapAbilities ai, EnemyOffmapAbility ability, Il2CppMenace.Tactical.Tile tile)
     {
-        if (!CoopNet.Connected) return true;
+        if (!CoopNet.Connected || DelayedOffmapSync.Rebuilding) return true;
         if (CoopNet.Mode == CoopMode.Guest)
         {
             if (Applying) return true;
@@ -39,7 +39,7 @@ internal static class EnemyOffmapSync
 
     internal static void AfterSchedule(AIOffmapAbilities ai, EnemyOffmapAbility ability, Il2CppMenace.Tactical.Tile tile)
     {
-        if (!CoopNet.Connected || CoopNet.Mode != CoopMode.Host) return;
+        if (!CoopNet.Connected || CoopNet.Mode != CoopMode.Host || DelayedOffmapSync.Rebuilding) return;
         try
         {
             var list = ai?.m_AvailableOffmapAbilities;

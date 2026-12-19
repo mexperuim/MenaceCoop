@@ -83,6 +83,14 @@ $Catalog = [ordered]@{
     alonetrucks = @{ Scenario = "trucks"; Rounds = 8; Save = "coop_start"; Note = "a player joins after enemy trucks have driven and unloaded; every crew is the same unit on both"
                    HostArgs = @("-coop_alone", "hosting"); GuestAfter = "(?s)(?:Journaled unload: 'enemy\..*?){5}"; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Could not determine target pos')
                    Host = @('Hosting alone: \d+ unit', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", '\[TRACE:G\] r=6') }
+    # A saved battle is resumed after enemy trucks have unloaded: every crew is the same unit on both (#71).
+    battlesave = @{ Scenario = "battlesave,trucks"; Rounds = 7; Save = "coop_start"; Note = "save a battle in round 3, resume it, the guest is brought in again"
+                   Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Could not determine target pos')
+                   Host = @('scenario battlesave: saved at round \d+: ok', 'scenario battlesave: resuming at round \d+: started', 'Host resumed after .*caught up and ready', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", '\[TRACE:G\] r=6') }
+    # The same with a ship ability still on its way at the save (#36).
+    battlesaveoci = @{ Scenario = "battlesave,ocimix"; Rounds = 7; Save = "coop_mid"; Note = "a ship ability on its way survives saving and resuming"
+                   Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', 'could not be scheduled on this board', 'Rebuilding pending .* threw')
+                   Host = @('scenario battlesave: saved at round \d+: ok', '\[OCI\] Pending abilities rebuilt'); Guest = @('\[OCI\] Pending abilities rebuilt') }
     # The joiner's enemy crews are first put in the wrong buildings; the restore must move them (#71).
     wrongbuilding = @{ Scenario = "wrongbuilding"; Rounds = 12; Save = "coop_mid"; Note = "a joiner whose enemy crews sit in the wrong buildings gets the host's"
                    HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Host battle started with nobody connected'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Could not determine target pos')

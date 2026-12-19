@@ -443,6 +443,9 @@ internal static class SessionSync
     internal static void OnPartnerJoined()
     {
         if (CoopNet.Mode != CoopMode.Host) return;
+        // A saved battle is being resumed: its board is half rebuilt. They come in
+        // as soon as it is done (BattleSave.OnLocalCatchUpDone).
+        if (BattleSave.Restoring) { BattleSave.JoinedMeanwhile = true; return; }
         // REJOIN (BUGS.md #1): the partner connected while we are mid-battle. A
         // strategy sync cannot run here, but a reload can bring them in.
         if (TacticalManager.Get() != null)
