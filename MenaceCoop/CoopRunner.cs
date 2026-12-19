@@ -735,7 +735,7 @@ public class CoopRunner : MonoBehaviour
             _stopWaitingBtn.style.display = new StyleEnum<DisplayStyle>(DisplayStyle.None);
             _sendSaveBtn = MakeButton("Sync partner to my game", SessionSync.StartSync);
             // BattleSave: resume the battle saved with SAVE BATTLE STATE, from the
-            // strategy layer or from inside a battle. Host (or solo) only.
+            // strategy layer or from inside a battle. Host only: while off it says so.
             _resumeBattleBtn = MakeButton("RESUME SAVED BATTLE", () =>
             {
                 Plugin.Logger.LogInfo("[BATTLESAVE] RESUME SAVED BATTLE pressed");

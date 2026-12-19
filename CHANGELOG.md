@@ -10,6 +10,21 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.5.5 - 2026-12-19 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+
+- Resuming a saved battle: the joining player is brought into the same battle as the host, with the same enemies, also crews
+  that had left their trucks before the save. Before, the resumed battle had lost its history.
+- Resuming a saved battle: enemies that arrived after the first round are the same unit for both players again, and their later
+  actions reach the joining player. Before, such an enemy could have no shared id on the joining player's side.
+- Resuming a saved battle: ship support that was still on its way when you saved arrives for both players.
+
+Tested with two games on one PC; rejoining a battle passed as well. Not confirmed: ship support still on its way during a
+FIX DESYNC or a rejoin, joining while a saved battle is being resumed, and saved battles with 3 or 4 players.
+
 ## v5.5.4 - 2026-12-17 - MENACE v0.8.2
 
 For MENACE v0.8.2. Everyone in the session must update.

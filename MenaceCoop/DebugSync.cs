@@ -353,6 +353,7 @@ internal static class DebugSync
     private static IntPtr _battle;
     private static int _hostStep;
     private static int _battleSaveStep;   // per session, not per battle
+    private static int _battleSaveRound;
     private static float _nextTry;
 
     // "rejoin" (BUGS.md #1): the GUEST drops its connection at round 3 and
@@ -1426,14 +1427,16 @@ internal static class DebugSync
             if (_battleSaveStep >= 2) return;
             int r;
             try { r = tm.GetRound(); } catch { return; }
-            if (_battleSaveStep == 0 && r >= 3)
+            // With "ocimix" the save waits for a ship ability that is still on its way (#36).
+            if (_battleSaveStep == 0 && r >= 3 && (!Has("ocimix") || DelayedOffmapSync.BuildPending() != null))
             {
+                _battleSaveRound = r;
                 _battleSaveStep = 1;
                 bool ok = BattleSave.Save(out string why);
                 Plugin.Logger.LogInfo($"[DEBUG] scenario battlesave: saved at round {r}: {(ok ? "ok" : why)}");
                 if (!ok) _battleSaveStep = 2;
             }
-            else if (_battleSaveStep == 1 && r >= 4)
+            else if (_battleSaveStep == 1 && r > _battleSaveRound)
             {
                 _battleSaveStep = 2;
                 bool ok = BattleSave.Resume(out string why);

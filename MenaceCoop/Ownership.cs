@@ -160,6 +160,44 @@ internal static class Ownership
     // player picker). Null = even split. Wins over PrepGuestSlots.
     internal static int[] PrepSeats;
 
+    // A resumed battle's own split (BattleSave): the saved seat per deploy slot, or
+    // only the guest's slots from an older save. Kept for the whole battle, because
+    // players may join it one after the other; cleared when another battle starts.
+    private static string _savedSeats, _savedSlots;
+
+    internal static void SetSavedSplit(string seatCsv, string guestSlots)
+    {
+        _savedSeats = seatCsv;
+        _savedSlots = guestSlots;
+    }
+
+    // Null = no saved split, or it does not fit the squads or the players here now.
+    private static int[] SavedSplit(int squads, List<int> order)
+    {
+        if (_savedSeats == null && _savedSlots == null) return null;
+        var seats = new int[squads];
+        if (_savedSeats != null)
+        {
+            var parts = _savedSeats.Split(',');
+            if (parts.Length != squads) return null;
+            for (int i = 0; i < squads; i++) if (!int.TryParse(parts[i], out seats[i])) return null;
+        }
+        else
+        {
+            if (order.Count != 2) return null;
+            var slots = ParseSlots(_savedSlots);
+            for (int i = 0; i < squads; i++) seats[i] = slots.Contains(i) ? order[1] : Peers.HostSeat;
+        }
+        var clients = new HashSet<int>(seats);
+        clients.Remove(Peers.HostSeat);
+        if (clients.Count == 0) return null;   // saved while the host played alone
+        // Two players then and now: the partner is the partner, whatever seat they got.
+        if (clients.Count == 1 && order.Count == 2)
+            for (int i = 0; i < squads; i++) { if (seats[i] != Peers.HostSeat) seats[i] = order[1]; }
+        foreach (int s in seats) if (!order.Contains(s)) return null;
+        return seats;
+    }
+
     // The default split: slot by slot round the seats -- host, next seat, ...
     internal static int[] DefaultSeats(int slots)
     {
@@ -191,11 +229,12 @@ internal static class Ownership
         if (leaders == null || leaders.Count == 0) return;
         var order = Peers.SessionSeats();
         if (order.Count < 2) return;
-        var seats = new int[leaders.Count];
+        var saved = SavedSplit(leaders.Count, order);
+        var seats = saved ?? new int[leaders.Count];
         var guestSlots = new StringBuilder();
         for (int i = 0; i < leaders.Count; i++)
         {
-            seats[i] = order[i % order.Count];
+            if (saved == null) seats[i] = order[i % order.Count];
             if (seats[i] != Peers.HostSeat) { if (guestSlots.Length > 0) guestSlots.Append(','); guestSlots.Append(i); }
         }
         string seatCsv = string.Join(",", seats);
@@ -203,7 +242,7 @@ internal static class Ownership
         _lastAppliedSlots = guestSlots.ToString();
         _lastSeats = seatCsv;
         CoopNet.Send(new CoopMsg { T = "own", Data = _lastAppliedSlots, Seats = seatCsv });
-        Plugin.Logger.LogWarning($"[OWN] Battle started alone -- split its squads for the player(s) joining: seats [{seatCsv}] over [{string.Join(",", order)}]; host commands {LocalCount}/{TotalCount}");
+        Plugin.Logger.LogWarning($"[OWN] Battle started alone -- {(saved != null ? "the saved battle's split" : "split its squads")} for the player(s) joining: seats [{seatCsv}] over [{string.Join(",", order)}]; host commands {LocalCount}/{TotalCount}");
         CoopNet.Status = $"You command {LocalCount} of {TotalCount} squads";
     }
 
@@ -236,13 +275,15 @@ internal static class Ownership
         if (usePrep) foreach (var ps in prepSeats) if (!order.Contains(ps)) { usePrep = false; break; }
         if (prepSeats != null && !usePrep)
             Plugin.Logger.LogInfo($"[OWN] Prep-panel picks no longer fit ({prepSeats.Length} picks, {leaders.Count} squads, seats [{string.Join(",", order)}]) -> even split");
-        // A battle resume carries only the old two-player guest list.
+        // A resumed battle gets the split it was saved with, if those players are here.
+        var saved = BattleSave.Restoring ? SavedSplit(leaders.Count, order) : null;
         bool useChosen = !usePrep && chosen != null && n == 2;
         var guestSlots = new StringBuilder();
         var seats = new int[leaders.Count];
         for (int i = 0; i < leaders.Count; i++)
         {
-            seats[i] = usePrep ? prepSeats[i]
+            seats[i] = saved != null ? saved[i]
+                     : usePrep ? prepSeats[i]
                      : useChosen ? (chosen.Contains(i) ? order[1] : Peers.HostSeat)
                      : order[i % n];
             if (seats[i] != Peers.HostSeat)
@@ -261,7 +302,7 @@ internal static class Ownership
         _lastSeats = seatCsv;
         // Data stays the guest-slot list so an older guest still reads it.
         CoopNet.Send(new CoopMsg { T = "own", Data = guestSlots.ToString(), Seats = seatCsv });
-        Plugin.Logger.LogInfo($"[OWN] Host assignment ({(usePrep ? "prep-panel picks" : useChosen ? "host-chosen" : $"even split over {n}")}): {LocalCount}/{TotalCount} host units; guest slots [{guestSlots}]; seats [{seatCsv}]");
+        Plugin.Logger.LogInfo($"[OWN] Host assignment ({(saved != null ? "as saved" : usePrep ? "prep-panel picks" : useChosen ? "host-chosen" : $"even split over {n}")}): {LocalCount}/{TotalCount} host units; guest slots [{guestSlots}]; seats [{seatCsv}]");
         CoopNet.Status = $"You command {LocalCount} of {TotalCount} squads";
         if (LocalCount == 0 || LocalCount == TotalCount)
             Plugin.Logger.LogWarning("[OWN] One player commands ZERO squads this battle (host-chosen assignment)");

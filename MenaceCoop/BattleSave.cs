@@ -58,6 +58,7 @@ internal static class BattleSave
         var tm = TacticalManager.Get();
         if (CoopNet.Mode == CoopMode.Guest) { why = "only the host saves the battle"; return false; }
         if (tm == null) { why = "not in a battle"; return false; }
+        if (Restoring) { why = "a saved battle is still being resumed"; return false; }
         if (!GuestReload.TryGetResumeData(tm, out var d)) { why = "no battle-start save recorded for this battle"; return false; }
         try
         {
@@ -68,7 +69,7 @@ internal static class BattleSave
             {
                 "v=1",
                 $"round={d.Round}", $"faction={d.Faction}", $"idx={d.MissionIdx}", $"seed={d.Seed}",
-                $"deploy={d.Deploy}", $"slots={d.GuestSlots ?? ""}", $"snap={d.Snapshot}",
+                $"deploy={d.Deploy}", $"slots={d.GuestSlots ?? ""}", $"seats={d.Seats ?? ""}", $"snap={d.Snapshot}",
             };
             foreach (var j in d.Journal) lines.Add("j=" + JsonSerializer.Serialize(j));
             File.WriteAllLines(DataPath, lines);
@@ -86,12 +87,13 @@ internal static class BattleSave
     {
         public string SaveName;
         public int Round, Faction, MissionIdx, Seed;
-        public string Deploy = "", GuestSlots, Snapshot = "";
+        public string Deploy = "", GuestSlots, Seats, Snapshot = "";
         public List<CoopMsg> Journal = new();
     }
 
     private static Data _resume;
     internal static bool Restoring => _resume != null;
+    internal static bool JoinedMeanwhile;   // a player connected during the resume
     private static float _resumeSince;
     private static IntPtr _battleBefore;
     private static float _battleSeenAt = -1f;
@@ -101,6 +103,9 @@ internal static class BattleSave
     {
         why = null;
         if (CoopNet.Mode == CoopMode.Guest && CoopNet.Connected) { why = "only the host resumes a battle"; return false; }
+        // Not with co-op off: unit ids, wave budgets and the journal are only kept while
+        // hosting, and a battle resumed without them cannot be joined afterwards.
+        if (CoopNet.Mode != CoopMode.Host) { why = "press Host first, then resume (your partner can join before or after)"; return false; }
         if (Restoring) { why = "already resuming"; return false; }
         if (!Exists) { why = "no saved battle"; return false; }
         var d = new Data { SaveName = SaveName };
@@ -119,6 +124,7 @@ internal static class BattleSave
                     case "seed": d.Seed = int.Parse(v); break;
                     case "deploy": d.Deploy = v; break;
                     case "slots": d.GuestSlots = v.Length > 0 ? v : null; break;
+                    case "seats": d.Seats = v.Length > 0 ? v : null; break;   // since v5.5.5
                     case "snap": d.Snapshot = v; break;
                     case "j": d.Journal.Add(JsonSerializer.Deserialize<CoopMsg>(v)); break;
                 }
@@ -131,18 +137,10 @@ internal static class BattleSave
         _resumeSince = UnityEngine.Time.realtimeSinceStartup;
         _battleBefore = TacticalManager.Get()?.Pointer ?? IntPtr.Zero;
         _battleSeenAt = -1f;
-        if (d.GuestSlots != null) Ownership.PrepGuestSlots = ParseSlots(d.GuestSlots);
+        Ownership.SetSavedSplit(d.Seats, d.GuestSlots);
         CoopRunner.SetSyncBlocker(true, "RESUMING THE SAVED BATTLE -- PLEASE WAIT");
         Plugin.Logger.LogWarning($"[BATTLESAVE] Resuming the battle saved at round {d.Round} (mission idx={d.MissionIdx})");
         return true;
-    }
-
-    private static HashSet<int> ParseSlots(string s)
-    {
-        var set = new HashSet<int>();
-        foreach (var p in s.Split(',', StringSplitOptions.RemoveEmptyEntries))
-            if (int.TryParse(p, out int i)) set.Add(i);
-        return set;
     }
 
     // CoopRunner tick: once the relaunched battle is up and settled, catch up.
@@ -174,14 +172,20 @@ internal static class BattleSave
     {
         if (_resume == null) return;
         End(ok);
-        if (ok && CoopNet.Connected) GuestReload.Start("battle resumed from a save");
+        if (!ok || !CoopNet.Connected) return;
+        Ownership.AssignForLateJoin();   // only does something if the host resumed alone
+        GuestReload.Start("battle resumed from a save");
     }
 
     private static void End(bool ok)
     {
         _resume = null;
+        bool joined = JoinedMeanwhile;
+        JoinedMeanwhile = false;
         CoopRunner.SetSyncBlocker(false);
         CoopRunner.ShowDesyncWarning(ok ? "Saved battle resumed" : "Could not resume the saved battle -- see the log");
         Plugin.Logger.LogWarning($"[BATTLESAVE] Resume {(ok ? "complete" : "FAILED")}");
+        // Someone connected meanwhile and there is no resumed battle to bring them into.
+        if (!ok && joined && CoopNet.Connected) SessionSync.OnPartnerJoined();
     }
 }

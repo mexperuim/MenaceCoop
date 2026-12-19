@@ -65,12 +65,14 @@ internal static class GuestReload
         d = new BattleSave.Data
         {
             SaveName = _saveName, MissionIdx = _missionIdx, Seed = _seed, Deploy = _deploy,
-            GuestSlots = Ownership.LastGuestSlots,
+            GuestSlots = Ownership.LastGuestSlots, Seats = Ownership.LastSeats,
             Round = tm.GetRound(), Faction = tm.GetActiveFactionID(),
             Snapshot = DesyncDetector.BuildSnapshotFor(tm),
         };
         if (_journalBattle == tm.Pointer)
             foreach (var j in _journal) d.Journal.Add(j.Clone());
+        var pending = DelayedOffmapSync.BuildPending();   // #36: the state now, not history
+        if (pending != null) d.Journal.Add(pending);
         return true;
     }
 
@@ -90,6 +92,7 @@ internal static class GuestReload
     internal static void Note(CoopMsg m)
     {
         if (CoopNet.Mode != CoopMode.Host || m?.T == null || !Journaled.Contains(m.T)) return;
+        if (LocalCatchingUp && !IsNewWaveBudget(m)) return;
         if (m.T == "dbg" && TryParseGrant(m.Data, out int gx, out int gy, out _))
         {
             // A grant names the unit by its tile NOW; by catch-up it has moved.
@@ -152,6 +155,29 @@ internal static class GuestReload
         var t = Replication.GetTile(m.AX, m.AY);
         bool ok = t != null && (ContainerSync.LeaveLikeEngine(a, t) || ContainerSync.ForceLeaveContainer(a, t));
         Plugin.Logger.LogInfo($"[RELOAD] Replayed unload: '{DesyncDetector.TemplateNameOf(a)}' -> ({m.AX},{m.AY}){(ok ? "" : " -- REFUSED, still aboard")}");
+    }
+
+    // A RESUMED BATTLE KEEPS ITS HISTORY. Replaying a saved journal does not journal
+    // it again, so a client reloaded into the resumed battle (and the next save of it)
+    // only got the wave budgets: units that had died before the save were alive again
+    // there, and unloaded crews sat back in their trucks. Replaces whatever the fresh
+    // battle's first round put in the journal.
+    private static void SeedJournal(List<CoopMsg> saved)
+    {
+        _journalBattle = TacticalManager.Get()?.Pointer ?? IntPtr.Zero;
+        _journal.Clear();
+        foreach (var j in saved)
+            if (j.T != DelayedOffmapSync.PendingMsg) _journal.Add(j.Clone());
+    }
+
+    // While a saved battle catches up, everything in it is already in the journal.
+    // Only a wave budget the saved one does not have is new.
+    private static bool IsNewWaveBudget(CoopMsg m)
+    {
+        if (m.T != "reinfs") return false;
+        foreach (var j in _journal)
+            if (j.T == "reinfs" && j.MoveFlags == m.MoveFlags && j.Prm == m.Prm) return false;
+        return true;
     }
 
     private static void AddToJournal(CoopMsg m)
@@ -506,6 +532,8 @@ internal static class GuestReload
             c.To = -1;
             Out(c);
         }
+        var pending = DelayedOffmapSync.BuildPending();   // #36
+        if (pending != null) { pending.T = "cu:" + pending.T; Out(pending); }
         int round = tm.GetRound();
         Out(new CoopMsg
         {
@@ -585,6 +613,7 @@ internal static class GuestReload
         _armedAt = UnityEngine.Time.realtimeSinceStartup;
         _buffer.Clear();
         foreach (var j in journal) _buffer.Add(j.Clone());
+        SeedJournal(journal);
         _targetRound = round;
         _targetFaction = faction;
         _snapshot = snapshot;
@@ -693,6 +722,7 @@ internal static class GuestReload
         "statesync", "hardsync", "hash", "hashok", "hashrows", "objprog", "aiadvance", "aidone",
         "spause", "spdone", "esup", "estance", "efacing", "efx", "ehp", "edie", "skill", "move", "moveskill",
         "skip", "done", "setfac", "sdie", "obj", "ociuse", "unload", "reinfs", "eseen", "roster",
+        "ocitick", "ocisched", "ociupd", "aioci",   // the host's pending list is in the catch-up (#36)
     };
 
     // CoopRunner tick.
@@ -739,6 +769,7 @@ internal static class GuestReload
             case Phase.Rounds:
             {
                 if (!settled) return;
+                DesyncDetector.IdentifyDeployment(tm);
                 int r = tm.GetRound();
                 if (r >= _targetRound)
                 {
@@ -788,7 +819,7 @@ internal static class GuestReload
                 {
                     // setfac waits for the first snapshot pass: an abandoned
                     // transport must be moved to the host's tile while still active.
-                    if (b.T == "reinfs" || AfterFirstPass(b)) continue;
+                    if (b.T == "reinfs" || b.T == DelayedOffmapSync.PendingMsg || AfterFirstPass(b)) continue;
                     if (b.T == "hcrm") { if (ReplayHalfCoverRemoval(b)) covers++; continue; }
                     if (b.T == "featrm") { if (ReplayFeatureRemoval(b)) features++; continue; }
                     try { Replay(b); n++; }
@@ -868,6 +899,10 @@ internal static class GuestReload
         _deathsRetried = false;
         _deathsApplied.Clear();
         _summonsAwaited = 0;
+        // Last of all: rolling rounds on the way here must not advance them (#36).
+        if (ok && tm != null)
+            foreach (var b in _buffer)
+                if (b.T == DelayedOffmapSync.PendingMsg) DelayedOffmapSync.RebuildPending(b);
         _buffer.Clear();
         _snapshot = null;
         int fac = -1;
@@ -883,6 +918,7 @@ internal static class GuestReload
             try { tm?.GetMap()?.UpdateCover(); Plugin.Logger.LogInfo("[RELOAD] Cover recomputed after catch-up"); }
             catch (System.Exception e) { Plugin.Logger.LogWarning($"[RELOAD] Cover recompute failed: {e.Message}"); }
         }
+        if (ok) DesyncDetector.CheckSharedIds(tm);
         CoopRunner.SetSyncBlocker(false);
         if (_local)
         {
