@@ -1,9 +1,17 @@
-﻿# MenaceCoop v5.5.3 (MelonLoader)
+﻿# MenaceCoop v5.5.5 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.5.5
+Tested on MENACE v0.8.2. **Everyone in the session must update:** players on different mod versions are refused.
+- Fixed: after resuming a saved battle, the joining player has the same enemies as the host, also the ones that arrived later or had left their trucks.
+- Fixed: ship support that was still on its way when you saved a battle now arrives for both players after resuming.
+
+## What's new in v5.5.4
+- Updated for MENACE v0.8.2: the game removed the setting "End turn on selecting unit", so co-op no longer uses it.
 
 ## What's new in v5.5.3
 Tested on MENACE v0.8.1. **Everyone in the session must update:** players on different mod versions are refused.
@@ -247,8 +255,9 @@ save automatically.
 - The game's error window can open when you abandon a battle or when the next mission loads. Close it and play on.
 - After joining or rejoining mid-battle, **dead enemies' bodies may not show** on the
   joining player's screen (cosmetic -- they are dead everywhere).
-- A **FIX DESYNC or rejoin while delayed ship support is still inbound** (turrets,
-  airdrops): the rebuilt battle does not include it. Rare.
+- **Delayed ship support** (turrets, airdrops) that is still inbound during a FIX DESYNC or
+  a rejoin should now arrive, but this was only confirmed for a resumed saved battle.
+- Resuming a saved battle was tested with two players, not with three or four.
 - Small corrections to an enemy's facing, stance or morale are logged a few times per
   round. They are not visible in play.
 - Most testing has been two copies of the game on one machine. Play over real network
