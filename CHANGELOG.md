@@ -22,8 +22,8 @@ Everyone in the session must update: players on different mod versions are refus
   actions reach the joining player. Before, such an enemy could have no shared id on the joining player's side.
 - Resuming a saved battle: ship support that was still on its way when you saved arrives for both players.
 
-Tested with two games on one PC. Not confirmed: the same fixes for FIX DESYNC and rejoining a battle, joining while a saved
-battle is being resumed, and saved battles with 3 or 4 players.
+Tested with two games on one PC; rejoining a battle passed as well. Not confirmed: ship support still on its way during a
+FIX DESYNC or a rejoin, joining while a saved battle is being resumed, and saved battles with 3 or 4 players.
 
 ## v5.5.4 - 2026-12-17 - MENACE v0.8.2
 
