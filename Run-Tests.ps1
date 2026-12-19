@@ -125,7 +125,7 @@ $FailPatterns = @(
     'mbt: no vehicle leader', 'NOT APPLIED', 'DID NOT APPLY', 'patch report could not complete', '\[TICK\] ', 'SYNC PAUSE', 'never resolved'
 )
 # The run is over (judge it now) once any of these appear on the host.
-$EndPatterns = @('Mission finished', 'abandon')
+$EndPatterns = @('Mission finished', 'abandoning it so the run can move on')   # not just 'abandon': a resume logs abandoned trucks
 
 if ($List) {
     $Catalog.GetEnumerator() | ForEach-Object { "{0,-9} {1}" -f $_.Key, $_.Value.Note }
