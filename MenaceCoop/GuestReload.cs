@@ -769,6 +769,7 @@ internal static class GuestReload
             case Phase.Rounds:
             {
                 if (!settled) return;
+                DesyncDetector.IdentifyDeployment(tm);
                 int r = tm.GetRound();
                 if (r >= _targetRound)
                 {
@@ -917,6 +918,7 @@ internal static class GuestReload
             try { tm?.GetMap()?.UpdateCover(); Plugin.Logger.LogInfo("[RELOAD] Cover recomputed after catch-up"); }
             catch (System.Exception e) { Plugin.Logger.LogWarning($"[RELOAD] Cover recompute failed: {e.Message}"); }
         }
+        if (ok) DesyncDetector.CheckSharedIds(tm);
         CoopRunner.SetSyncBlocker(false);
         if (_local)
         {

@@ -12,7 +12,7 @@ Each test starts the rigs fresh (host MenaceM1, guest MenaceM2[, M3..]) with e.g
     Menace.exe -coop_guest -coop_test rally ...
 waits on LOG STATE (every expected line seen on its machine, a failure line, the
 round cap, the mission ending, or a game exiting), then kills the rigs. The
-watchdog (-WatchdogMin, max 10) only reports a run that never got there; it is
+watchdog (-WatchdogMin, max 10; a long test has its own Minutes) only reports a run that never got there; it is
 not a pass condition. Logs: _runs\tests-<date>\<test>\m1.log, m2.log ...
 Summary: _runs\tests-<date>\summary.txt. Exit code 0 = all PASS,
 2 = the user pressed Play (or needed the graphics card): both rigs are closed, nothing
@@ -84,13 +84,15 @@ $Catalog = [ordered]@{
                    HostArgs = @("-coop_alone", "hosting"); GuestAfter = "(?s)(?:Journaled unload: 'enemy\..*?){5}"; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Could not determine target pos')
                    Host = @('Hosting alone: \d+ unit', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", '\[TRACE:G\] r=6') }
     # A saved battle is resumed after enemy trucks have unloaded: every crew is the same unit on both (#71).
-    battlesave = @{ Scenario = "battlesave,trucks"; Rounds = 7; Save = "coop_start"; Note = "save a battle in round 3, resume it, the guest is brought in again"
-                   Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Could not determine target pos')
-                   Host = @('scenario battlesave: saved at round \d+: ok', 'scenario battlesave: resuming at round \d+: started', 'Host resumed after .*caught up and ready', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", '\[TRACE:G\] r=6') }
+    battlesave = @{ Scenario = "battlesave,trucks"; Rounds = 7; Minutes = 14; Save = "coop_start"; Note = "save a battle in round 3, resume it, the guest is brought in again"
+                   Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Shared ids after catch-up:.* [1-9]\d* (only|without)', 'unresolvable', 'Could not determine target pos')
+                   Host = @('scenario battlesave: saved at round \d+: ok', 'scenario battlesave: resuming at round \d+: started', 'Host resumed after .*caught up and ready', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", 'Shared ids after catch-up', '\[TRACE:G\] r=6') }
     # The same with a ship ability still on its way at the save (#36).
     battlesaveoci = @{ Scenario = "battlesave,ocimix"; Rounds = 7; Save = "coop_mid"; Note = "a ship ability on its way survives saving and resuming"
-                   Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', 'could not be scheduled on this board', 'Rebuilding pending .* threw')
-                   Host = @('scenario battlesave: saved at round \d+: ok', '\[OCI\] Pending abilities rebuilt'); Guest = @('\[OCI\] Pending abilities rebuilt') }
+                   Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Shared ids after catch-up:.* [1-9]\d* (only|without)', 'unresolvable', 'could not be scheduled on this board', 'Rebuilding pending .* threw')
+                   Host = @('scenario battlesave: saved at round \d+: ok', '\[OCI\] Pending abilities rebuilt', '(?s)Host resumed after .*\[TRACE:H\] r=6')
+                   # An enemy that came in round 2 or 3 must still get its orders on the guest after the resume (#113).
+                   Guest = @('\[OCI\] Pending abilities rebuilt', '(?s)Shared ids after catch-up.*First order for a late arrival found its unit: [^\n]*enemy\.', '(?s)Shared ids after catch-up.*\[TRACE:G\] r=6') }
     # The joiner's enemy crews are first put in the wrong buildings; the restore must move them (#71).
     wrongbuilding = @{ Scenario = "wrongbuilding"; Rounds = 12; Save = "coop_mid"; Note = "a joiner whose enemy crews sit in the wrong buildings gets the host's"
                    HostArgs = @("-coop_alone", "hosting"); GuestAfter = 'Host battle started with nobody connected'; NoBattleSave = $true; Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Could not determine target pos')
@@ -253,6 +255,7 @@ foreach ($name in $Tests) {
         }
     }
 
+    $limit = if ($t.Minutes) { $t.Minutes } else { $WatchdogMin }
     $start = Get-Date
     while (-not $verdict) {
         Start-Sleep 3; Assert-NotYielded
@@ -268,10 +271,10 @@ foreach ($name in $Tests) {
         if ($alive -lt $need) { Start-Sleep 2; Assert-NotYielded }   # closed for the user, or did it crash?
         if ($bad.Count -gt 0) { $verdict = "FAIL"; $why += "failure line(s): $($bad -join ' | ')" }
         elseif ($missH.Count + $missG.Count -eq 0) { $verdict = "PASS" }
-        elseif ($over -or ((Get-Date) - $start).TotalMinutes -gt $WatchdogMin) {
+        elseif ($over -or ((Get-Date) - $start).TotalMinutes -gt $limit) {
             $verdict = "FAIL"
             if ($alive -lt $need) { $why += "a game exited" }
-            elseif (-not $over) { $why += "watchdog: nothing decided in $WatchdogMin min (round $round)" }
+            elseif (-not $over) { $why += "watchdog: nothing decided in $limit min (round $round)" }
             else { $why += "run ended at round $round" }
             if ($missH) { $why += "host never logged: $($missH -join ' | ')" }
             if ($missG) { $why += "guest never logged: $($missG -join ' | ')" }

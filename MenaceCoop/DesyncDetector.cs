@@ -430,10 +430,13 @@ internal static class DesyncDetector
 
     private static readonly HashSet<IntPtr> _collisionLogged = new();
 
-    internal static void EnsureCoopIds(TacticalManager tm)
+    // deploymentComplete: the caller knows the opening deployment is all there is (a catch-up
+    // about to roll its first round). arriving: the unit joining right now, never deployment.
+    internal static void EnsureCoopIds(TacticalManager tm, bool deploymentComplete = false, Actor arriving = null)
     {
         if (tm.Pointer != _lastTmPtr)
         {
+            _arrivals.Clear();
             _coopId.Clear();
             _usedCoopIds.Clear();
             _collisionLogged.Clear();
@@ -483,8 +486,8 @@ internal static class DesyncDetector
         bool scanGarrisons = false;
         if (!_initialPassDone)
         {
-            bool settled = false;
-            try { settled = BattleRoster.BoardSettled(tm); } catch { }
+            bool settled = deploymentComplete;
+            if (!settled) { try { settled = BattleRoster.BoardSettled(tm); } catch { } }
             if (!settled) { try { settled = tm.GetRound() > 1; } catch { } }
             if (settled && actors.Length > 0) { _initialPassDone = true; scanGarrisons = true; }
         }
@@ -500,6 +503,7 @@ internal static class DesyncDetector
             if (a == null) continue;
             var ptr = a.Pointer;
             if (_coopId.ContainsKey(ptr)) continue;
+            if (_initialPassDone && arriving != null && ptr == arriving.Pointer) continue;   // CaptureArrival names it (#113)
             if (RosterIndexOf(a) >= 0) continue;      // players -> roster index
             // Tile-less units (garrisoned in a structure / riding a transport)
             // were silently skipped before -- they then acted with no identity
@@ -595,7 +599,7 @@ internal static class DesyncDetector
             if (tm.Pointer != _lastTmPtr)
             {
                 _coopId.Clear(); _usedCoopIds.Clear(); _collisionLogged.Clear();
-                _byId.Clear(); _spawnOrdinal.Clear(); _lastTmPtr = tm.Pointer;
+                _byId.Clear(); _spawnOrdinal.Clear(); _arrivals.Clear(); _lastTmPtr = tm.Pointer;
             }
             if (_coopId.ContainsKey(a.Pointer)) return;
             CaptureArrival(a);
@@ -697,7 +701,7 @@ internal static class DesyncDetector
             if (tm.Pointer != _lastTmPtr)
             {
                 _coopId.Clear(); _usedCoopIds.Clear(); _collisionLogged.Clear();
-                _byId.Clear(); _spawnOrdinal.Clear(); _lastTmPtr = tm.Pointer;
+                _byId.Clear(); _spawnOrdinal.Clear(); _arrivals.Clear(); _lastTmPtr = tm.Pointer;
                 _initialPassDone = false; _structureScanDone = false;
             }
             if (_coopId.ContainsKey(a.Pointer)) return;
@@ -708,7 +712,7 @@ internal static class DesyncDetector
             // arrivals went unidentified for a whole battle.
             if (!_initialPassDone)
             {
-                EnsureCoopIds(tm);
+                EnsureCoopIds(tm, arriving: a);
                 if (_coopId.ContainsKey(a.Pointer)) return;   // it was part of the deployment
                 if (!_initialPassDone) return;                // genuinely nothing on the board yet
             }
@@ -729,10 +733,57 @@ internal static class DesyncDetector
             _coopId[a.Pointer] = id;
             _usedCoopIds.Add(id);
             _byId[id] = a;
+            _arrivals.Add(id);
             LastArrivalAt = UnityEngine.Time.realtimeSinceStartup;
             Plugin.Logger.LogInfo($"[SYNC] Arrival captured: '{tmpl}' f{fid} #{ord} -> coop id {id}");
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[SYNC] Arrival capture failed: {e.Message}"); }
+    }
+
+    // A CATCH-UP NAMES THE DEPLOYMENT BEFORE IT ROLLS A ROUND (#113). Nothing asks for an id
+    // while a rebuilt board waits, so the first pass used to be started by the first arrival
+    // of round 2. That unit was then filed as deployment, and the host knew it as an arrival.
+    internal static void IdentifyDeployment(TacticalManager tm)
+    {
+        if (tm == null || (_initialPassDone && tm.Pointer == _lastTmPtr)) return;
+        EnsureCoopIds(tm, deploymentComplete: true);
+        Plugin.Logger.LogInfo($"[SYNC] Deployment identified before catching up: {_coopId.Count} unit(s) at round {tm.GetRound()}");
+    }
+
+    // Ids given out by CaptureArrival, until the first order for each has been found here.
+    private static readonly HashSet<int> _arrivals = new();
+
+    internal static void NoteOrderFor(int coopId, Actor a, string order)
+    {
+        if (GuestReload.GuestCatchingUp || !_arrivals.Remove(coopId)) return;
+        Plugin.Logger.LogInfo($"[SYNC] First order for a late arrival found its unit: '{order}' -> '{TemplateNameOf(a)}' id {coopId}");
+    }
+
+    // The ids in the newest full restore: every living non-player unit the host has.
+    private static readonly HashSet<int> _restoredIds = new();
+    private static int _restoredNoId;
+
+    // After a catch-up both boards must use the same ids, or every later order for the odd
+    // one out is lost even though the restore has put it on the right tile.
+    internal static void CheckSharedIds(TacticalManager tm)
+    {
+        try
+        {
+            if (tm == null) return;
+            var hostOnly = new HashSet<int>(_restoredIds);
+            int shared = 0; var odd = new List<string>();
+            foreach (var a in AllActors(tm))
+            {
+                if (a == null || a.IsDying() || RosterIndexOf(a) >= 0) continue;
+                int id = CoopIdOf(a);
+                if (hostOnly.Remove(id)) shared++;
+                else odd.Add($"'{TemplateNameOf(a)}' id {id}");
+            }
+            string line = $"[DESYNC] Shared ids after catch-up: {shared} shared, {odd.Count} only here, {hostOnly.Count} only in the restored board, {_restoredNoId} without id";
+            if (odd.Count + hostOnly.Count + _restoredNoId == 0) Plugin.Logger.LogInfo(line);
+            else Plugin.Logger.LogWarning($"{line} -- {string.Join(", ", odd)}; missing here: {string.Join(", ", hostOnly)}");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DESYNC] Shared id check failed: {e.Message}"); }
     }
 
     internal static int CoopIdOf(Actor a)
@@ -1681,6 +1732,7 @@ internal static class DesyncDetector
             // position mismatches instead of fixing them inline.
             var moves = new List<(Actor actor, int x, int y)>();
             var claimed = new HashSet<IntPtr>();
+            if (hard) { _restoredIds.Clear(); _restoredNoId = 0; }
             var unmatched = new List<(int x, int y, int ap, string hp, int tmpl, int fac, string[] fields)>();
             foreach (var entry in data.Split(';'))
             {
@@ -1693,6 +1745,7 @@ internal static class DesyncDetector
                 int tmpl = f.Length >= 7 && int.TryParse(f[6], out int th) ? th : 0;
                 int fac = f.Length >= 8 && int.TryParse(f[7], out int fc) ? fc : int.MinValue;
                 bool dead = f.Length >= 9 && f[8] == "1";
+                if (hard && !dead && rosterIdx < 0) { if (coopId >= 0) _restoredIds.Add(coopId); else _restoredNoId++; }
 
                 Actor actor = null;
                 if (rosterIdx >= 0)

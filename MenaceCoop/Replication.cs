@@ -2806,6 +2806,7 @@ internal static class Replication
         {
             var tm = TacticalManager.Get();
             if (tm != null) { DesyncDetector.EnsureCoopIds(tm); a = DesyncDetector.FindByCoopId(tm, m.CId); }
+            if (a != null) DesyncDetector.NoteOrderFor(m.CId, a, m.T);
         }
         if (a == null)
         {
