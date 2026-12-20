@@ -851,6 +851,9 @@ internal static class CoopNet
     {
         if (Mode == CoopMode.Off) return;
         msg.From = Peers.LocalSeat;
+#if COOP_DEVTOOLS
+        LateOrders.Sent(msg);
+#endif
         GuestReload.Note(msg);   // host: permanent-state messages feed the reload journal
         // The host's fog refreshes on the same events a client's does (see FogSync.Tick).
         if (Mode == CoopMode.Host) FogSync.MarkDirty(msg.T);

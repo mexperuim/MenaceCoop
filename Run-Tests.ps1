@@ -85,8 +85,13 @@ $Catalog = [ordered]@{
                    Host = @('Hosting alone: \d+ unit', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", '\[TRACE:G\] r=6') }
     # A saved battle is resumed after enemy trucks have unloaded: every crew is the same unit on both (#71).
     battlesave = @{ Scenario = "battlesave,trucks"; Rounds = 7; Minutes = 14; Save = "coop_start"; Note = "save a battle in round 3, resume it, the guest is brought in again"
-                   Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Shared ids after catch-up:.* [1-9]\d* (only|without)', 'unresolvable', 'Could not determine target pos')
-                   Host = @('scenario battlesave: saved at round \d+: ok', 'scenario battlesave: resuming at round \d+: started', 'Host resumed after .*caught up and ready', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", 'Shared ids after catch-up', '\[TRACE:G\] r=6') }
+                   Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Shared ids after catch-up:.* [1-9]\d* (only|without)', 'unresolvable', 'Could not determine target pos', 'GAMEERR\].*Element\.Update')
+                   # The host loads out of a running battle here: its old units must stop too (#107).
+                   Host = @('scenario battlesave: saved at round \d+: ok', 'scenario battlesave: resuming at round \d+: started', 'Old battle removed: stopped [1-9]', 'Host resumed after .*caught up and ready', '\[TRACE:H\] r=6'); Guest = @("Guest caught up with the host's battle", 'Shared ids after catch-up', '\[TRACE:G\] r=6') }
+    # Each side gets an order after its own battle has ended (#105). RunOn: the host's result screen is not the end of the run.
+    lateorders = @{ Scenario = "lateorders"; Rounds = 12; Minutes = 10; Save = "coop_mid"; RunOn = $true; Note = "an order that arrives after the battle ended is ignored, on the guest and on the host"
+                   Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', 'GAMEERR\] #\d+ Exception: NullReference', 'scenario lateorders: FAILED')
+                   Host = @('\[SYNC\] Late (skill|move) .* ignored', 'scenario lateorders: nothing more to come on the host'); Guest = @('\[SYNC\] Late skill .* ignored', 'scenario lateorders: nothing more to come on the guest') }
     # The same with a ship ability still on its way at the save (#36).
     battlesaveoci = @{ Scenario = "battlesave,ocimix"; Rounds = 7; Save = "coop_mid"; Note = "a ship ability on its way survives saving and resuming"
                    Allow = @('SYNC PAUSE'); Fail = @('MAPS DIFFER', ' [1-9]\d* matched without id', 'Shared ids after catch-up:.* [1-9]\d* (only|without)', 'unresolvable', 'could not be scheduled on this board', 'Rebuilding pending .* threw')
@@ -267,7 +272,7 @@ foreach ($name in $Tests) {
         $round = 0; foreach ($m in [regex]::Matches($hl, '\[TRACE:H\] r=(\d+)')) { $round = [Math]::Max($round, [int]$m.Groups[1].Value) }
         $alive = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\MenaceM[12]\\' }).Count
         $need = if ($t.Solo) { 1 } else { 2 }
-        $over = (-not $t.Solo -and (($round -gt $t.Rounds) -or ($EndPatterns | Where-Object { $hl -match $_ }))) -or ($alive -lt $need)
+        $over = (-not $t.Solo -and (($round -gt $t.Rounds) -or (-not $t.RunOn -and @($EndPatterns | Where-Object { $hl -match $_ }).Count))) -or ($alive -lt $need)
         if ($alive -lt $need) { Start-Sleep 2; Assert-NotYielded }   # closed for the user, or did it crash?
         if ($bad.Count -gt 0) { $verdict = "FAIL"; $why += "failure line(s): $($bad -join ' | ')" }
         elseif ($missH.Count + $missG.Count -eq 0) { $verdict = "PASS" }

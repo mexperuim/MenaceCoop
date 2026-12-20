@@ -1,9 +1,14 @@
-﻿# MenaceCoop v5.5.5 (MelonLoader)
+﻿# MenaceCoop v5.5.6 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.5.6
+Tested on MENACE v0.8.2. **Everyone in the session must update:** players on different mod versions are refused.
+- Fixed: when the battle ended for one player a few seconds before the other, late shots and moves could still play on the finished battle and open the game's red error window. They are now ignored for both players.
+- Fixed: when the host resumes a saved battle from inside another battle, the units of the old battle stop properly. They could cause errors while loading.
 
 ## What's new in v5.5.5
 Tested on MENACE v0.8.2. **Everyone in the session must update:** players on different mod versions are refused.

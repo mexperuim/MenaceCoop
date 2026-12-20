@@ -98,7 +98,7 @@ function Assert-KeyboardFree([int]$RigPid, [int]$Seconds = 25) {
 
 # Call it BEFORE a run takes its "before" picture of the shared files or sets a deadline. Waits until ALL rigs of a
 # test have a place, so the host never sits there without its guest: four games in all (three while the user plays),
-# and memory for all of them (Wait-BesideUser's limit for the first, 4 GB for each next one).
+# and memory for all of them (Wait-BesideUser's limit for the first, 4 GB for each next one; 11 GB for a pair beside the user).
 # None of our rigs runs yet, so a Play click here only means: wait. Start-RigGame still checks every single start.
 function Wait-RigPlaces([int]$Need = 2, [int]$Minutes = 60) {
     if ((Get-RigPath 1).StartsWith([IO.Path]::GetTempPath())) { return }   # tools\Test-Yield.ps1's stand-ins need no room
@@ -117,7 +117,8 @@ function Wait-RigPlaces([int]$Need = 2, [int]$Minutes = 60) {
         else {
             $playing = @(Get-UserPlaying).Count -gt 0      # the same limits as Wait-BesideUser, for all our rigs at once
             $others = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -notmatch '\\common\\MenaceM[1-4]\\Menace\.exe$' })
-            $want = $(if ($playing) { 9216 } else { 7168 }) + 4096 * ($Need - 1); $free = Get-GpuFree
+            # Beside the user's game a low-graphics pair takes 6-8 GB; Watch-YieldToMain still closes it under 2 GB free.
+            $want = $(if ($playing -and $Need -eq 2) { 11264 } else { $(if ($playing) { 9216 } else { 7168 }) + 4096 * ($Need - 1) }); $free = Get-GpuFree
             if ($others.Count + $Need -gt $(if ($playing) { 3 } else { 4 })) { $why = "no $Need places, running: " + (($others | ForEach-Object { if ($_.Path) { Split-Path (Split-Path $_.Path) -Leaf } else { "Menace" } }) -join ', ') }
             elseif ($free -lt $want) { $why = "$free of $want MB graphics memory free" }
             else { return }
@@ -126,6 +127,29 @@ function Wait-RigPlaces([int]$Need = 2, [int]$Minutes = 60) {
         $kind = $why -replace '\d+', '#'
         if ($kind -ne $said) { $said = $kind; Write-Host "$(Get-Date -Format HH:mm:ss) waiting: $why" }
         Start-Sleep -Seconds $pause
+    }
+}
+
+# The guest's start while the user plays and our host already runs on low graphics. Wait-BesideUser would ask for 9 GB on top
+# of what the host took; the pair's room was checked before the host started. Its other limits are kept.
+function Wait-GuestPlace([string]$rig, [int]$Minutes, [int]$MinFree = 7168, [int]$MaxBusy = 70) {
+    $until = (Get-Date).AddMinutes($Minutes); $said = ""
+    while ($true) {
+        Assert-NotYielded
+        $games = @(Get-Process Menace -ErrorAction SilentlyContinue)
+        if ($games | Where-Object { $_.Path -like "$rig\*" }) { throw "NOT STARTED: this rig is already running" }
+        $free = Get-GpuFree; $busy = (Get-CardBusy 5).Total
+        $why = Get-UserReason
+        if ($why) { }
+        elseif ($games.Count -ge 3) { $why = "$($games.Count) games are running" }
+        elseif ($free -lt $MinFree) { $why = "$free of $MinFree MB graphics memory free for the guest" }
+        elseif ($busy -lt 0) { $why = "Windows gives no number for the graphics card" }
+        elseif ($busy -gt $MaxBusy) { $why = "the graphics card is $busy % busy" }
+        else { Write-Host "Guest may start beside the user's game: $free MB free, card $busy % busy, $($games.Count) game(s) running."; return }
+        if ((Get-Date) -gt $until) { throw "NOT STARTED: after $Minutes minutes, $why" }
+        $kind = $why -replace '\d+', '#'
+        if ($kind -ne $said) { $said = $kind; Write-Host "$(Get-Date -Format HH:mm:ss) guest waits: $why" }
+        Start-Sleep -Seconds 5
     }
 }
 
@@ -161,7 +185,10 @@ function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
     }
     # tools\Test-Yield.ps1 starts small stand-ins from the temp folder: they need no room.
     if (-not $rig.StartsWith([IO.Path]::GetTempPath())) {
-        try { Wait-BesideUser $rig $mode -Minutes $(if ($ours) { $GuestWaitMinutes } else { 60 }) }
+        try {
+            if ($ours -eq 1 -and $mode -eq "low" -and @(Get-UserPlaying).Count) { Wait-GuestPlace $rig $GuestWaitMinutes }
+            else { Wait-BesideUser $rig $mode -Minutes $(if ($ours) { $GuestWaitMinutes } else { 60 }) }
+        }
         catch {
             if (-not $ours) { throw }
             Stop-OurRigs      # no room for the guest is not a test result

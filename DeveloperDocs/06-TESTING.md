@@ -112,6 +112,7 @@ Each stages one hard case on purpose, so a 6-round run exercises it every time.
 | `structure` | The host destroys a structure locally at round 2; clients learn of it only through the relay. |
 | `reload` | FIX DESYNC at round 3: the guest is rebuilt and has to catch up. |
 | `battlesave` | Save the battle at round 3, resume it at round 4. |
+| `lateorders` | The guest's battle ends first, then the host's; each gets an order after its own has ended and must ignore it. |
 | `rejoin` / `rejoinlate` / `rejoin2` / `rejoinmany` | Guests drop and rejoin mid-battle (one, late, two at once, repeatedly). |
 | `rename` | A client changes its display name mid-session. |
 | `spectator` | A player with no squads. |

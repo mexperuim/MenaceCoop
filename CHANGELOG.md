@@ -10,6 +10,20 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.5.6 - 2026-12-20 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+
+- A battle can end for one player seconds before the other. Orders that arrive after that (shots, moves, skipped turns, ship
+  and enemy off-map abilities) are now ignored on both sides. Before, only late shots on the joining player's side were, and
+  the rest could open the game's error window.
+- The units of a battle the host leaves by loading a saved one stop updating, as they already did for the joining player.
+
+Tested with two games on one PC: a late order on each side, three battles in a row, resuming a saved battle, and the same map
+for both players in two biomes.
+
 ## v5.5.5 - 2026-12-19 - MENACE v0.8.2
 
 Everyone in the session must update: players on different mod versions are refused.
