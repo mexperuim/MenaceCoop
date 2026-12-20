@@ -3182,11 +3182,33 @@ internal static class Replication
         finally { _retrying = false; }
     }
 
+    // Orders that act on the board. A side whose result screen is up has no use for them:
+    // its battle is over, and the game throws when one plays there (#105).
+    private static readonly System.Collections.Generic.HashSet<string> BoardOrders = new()
+    {
+        "skill", "move", "moveskill", "land", "skip",
+        "ociexec", "ocitiles", "ociclick", "ocitick", "ocisched", "ociupd", "aioci",
+    };
+
     internal static void Apply(CoopMsg m)
     {
+#if COOP_DEVTOOLS
+        LateOrders.Received(m);
+#endif
         // Guest reload / rejoin: its own messages, the host's journal, and the
         // live traffic a half-rebuilt board must not see.
         if (GuestReload.Intercept(m)) return;
+        // One side's battle can end seconds before the other's (all squads lost: the guest
+        // first). Nobody waits for an answer to an order that is dropped here. Loot, the
+        // ship-support budget, objectives and "mend" still count and pass.
+        if (SessionSync.ResultScreenOpen && BoardOrders.Contains(m.T))
+        {
+            Plugin.Logger.LogInfo($"[SYNC] Late {m.T} {m.SkillId} at ({m.TX},{m.TY}) ignored -- this battle is over here");
+#if COOP_DEVTOOLS
+            LateOrders.Ignored(m);
+#endif
+            return;
+        }
         FogSync.MarkDirty(m.T);
         // Timestamp partner-order activity: DesyncDetector holds snapshots off
         // while a partner order's effects may still be settling.
@@ -3802,14 +3824,6 @@ internal static class Replication
 
             case "skill":
             {
-                // All squads lost: the guest's battle ends by itself, seconds before the host's.
-                // A shot replayed after that hits a battle being taken down, and the game's
-                // exception opens its error window (2026-12-12). Nobody waits for an answer.
-                if (CoopNet.Mode == CoopMode.Guest && SessionSync.ResultScreenOpen)
-                {
-                    Plugin.Logger.LogInfo($"[SYNC] Late skill {m.SkillId} at ({m.TX},{m.TY}) ignored -- this battle is over here");
-                    break;
-                }
                 var actor = ResolveOrderActor(m);
                 var skill = actor?.GetSkills()?.GetSkillByID(m.SkillId)?.TryCast<Skill>();
                 // #4b: A MINION COMMAND NAMES THE MINION. The wardog's strike

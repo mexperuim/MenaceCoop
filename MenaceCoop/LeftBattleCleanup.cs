@@ -15,6 +15,9 @@ namespace MenaceCoop;
 // still on the old map gets Element.Update and throws a NullReference, which can
 // open the game's error window.
 //
+// The host goes the same way when it resumes a saved battle from inside another one,
+// or loads from the result screen, so this runs on both sides.
+//
 // Nothing in that battle can come back once its state is removed, so its units
 // stop updating at exactly that moment. Only objects in the scene are touched
 // (FindObjectsOfType), never prefabs: a disabled prefab would freeze the units of
@@ -26,7 +29,7 @@ internal static class LeftBattleCleanup
     [HarmonyPostfix]
     private static void StopOldUnits()
     {
-        if (!CoopNet.Connected || CoopNet.Mode != CoopMode.Guest) return;
+        if (!CoopNet.Connected) return;
         try
         {
             int n = 0;

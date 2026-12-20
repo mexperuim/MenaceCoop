@@ -106,6 +106,9 @@ public class CoopRunner : MonoBehaviour
         FogTimingProbe.Tick();
         FacingSync.Tick();
         DebugSync.ProbeSkybotsTick();
+#if COOP_DEVTOOLS
+        LateOrders.Tick();
+#endif
         TryPendingAutoConnect();
 
         // Track real user input: the ManualTurnEnd gate distinguishes the End
