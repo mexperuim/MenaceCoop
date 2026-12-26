@@ -89,8 +89,19 @@ internal static class TurnControl
     internal static void Reset()
     {
         _holder = Peers.HostSeat; _lastRound = -1; _controlHeldSince = 0f;
-        _passRequestedAt = -1f; _passRetries = 0;
+        _passRequestedAt = -1f; _passRetries = 0; _lastBeat = 0f;
     }
+
+    // WHOSE TURN, REPEATED (player report 2026-12-26: "it'll tell some of us
+    // differing player names are acting"). Control used to be sent ONCE, at the
+    // moment it changed. A player who missed that one message -- still loading,
+    // rejoining, rebuilding after FIX DESYNC, or a dropped link -- kept the old
+    // holder for good: their screen named the wrong player, and a player who
+    // wrongly believed it was not their turn could not move their squad at all.
+    // The host now repeats the current holder every BeatEvery seconds; a
+    // repeat that changes nothing is silent on the receiving side.
+    private static float _lastBeat;
+    private const float BeatEvery = 2f;
 
     // Does that seat still have a unit able to act?
     private static bool HasUnitsLeft(TacticalManager tm, int seat)
@@ -257,6 +268,13 @@ internal static class TurnControl
         // Control is about which PLAYER may act, not about where the engine's
         // cursor happens to be, so it is decided whenever we are in a battle.
         if (CoopNet.Mode != CoopMode.Host) return;
+
+        float beatNow = UnityEngine.Time.realtimeSinceStartup;
+        if (beatNow - _lastBeat >= BeatEvery)
+        {
+            _lastBeat = beatNow;
+            CoopNet.Send(new CoopMsg { T = "ctrl", Prm = _holder + 1, Data = BeatTag });
+        }
 
         if (!HasUnitsLeftFor(tm, _holder))
         {
@@ -441,19 +459,31 @@ internal static class TurnControl
 
     // Prm is the PLAYER NUMBER (seat + 1): 1 host, 2 guest -- what older builds send.
     private static void Broadcast()
-        => CoopNet.Send(new CoopMsg { T = "ctrl", Prm = _holder + 1 });
+    {
+        _lastBeat = UnityEngine.Time.realtimeSinceStartup;
+        CoopNet.Send(new CoopMsg { T = "ctrl", Prm = _holder + 1 });
+    }
+
+    // Marks a repeat. A repeat is NOT the answer to a pass request: it may have
+    // left the host before the request arrived, so it must not stop the retries.
+    private const string BeatTag = "beat";
 
     internal static void HandleRemoteControl(CoopMsg m)
     {
         if (!Enabled || CoopNet.Mode == CoopMode.Host) return;
         int now = m.Prm - 1;
+        bool beat = m.Data == BeatTag;
         // The ack for a pending pass request -- including the corrective
         // re-broadcast the host sends when the two sides disagreed.
-        _passRequestedAt = -1f;
+        if (!beat) _passRequestedAt = -1f;
         if (now < 0 || now >= Peers.MaxSeats) { Plugin.Logger.LogWarning($"[TURN] ctrl names impossible player {m.Prm}; ignored"); return; }
         if (now == _holder) return;
+        int was = _holder;
         _holder = now;
-        Plugin.Logger.LogInfo($"[TURN] Control -> Player {m.Prm} (host)");
+        if (beat) _passRequestedAt = -1f;   // control did move: that answers it
+        Plugin.Logger.LogInfo(beat
+            ? $"[TURN] Control -> Player {m.Prm} (host repeat -- this screen had Player {was + 1} and was out of step)"
+            : $"[TURN] Control -> Player {m.Prm} (host)");
         CoopRunner.ShowPhaseChange(StatusText);
     }
 }
