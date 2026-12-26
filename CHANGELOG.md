@@ -10,6 +10,24 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.5.7 - 2026-12-26 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+
+- Players could see different names for who is acting. Whose turn it is used to be sent only when it changed, so a player
+  who missed that message (still loading, rejoining, after FIX DESYNC) kept the old name, and could not move their squad when
+  their screen wrongly showed someone else's turn. The host now repeats it every two seconds.
+- Whose turn it was could carry over from the last battle into the next one.
+
+### Changed
+
+- PASS TURN moved from the debugging section to the main co-op panel, shown during battles.
+
+Tested with two games on one PC (three battles in a row, late orders) and three games on one PC (turns through all three
+players to round 4).
+
 ## v5.5.6 - 2026-12-20 - MENACE v0.8.2
 
 Everyone in the session must update: players on different mod versions are refused.

@@ -796,13 +796,17 @@ public class CoopRunner : MonoBehaviour
 
             // Explicit "I'm done" -- beats waiting for the activation-finished
             // event to be inferred, and removes any reason to hurry a player along.
-            _passTurnBtn = MakeButton("PASS TURN TO PARTNER", () =>
+            _passTurnBtn = MakeButton("PASS TURN (let the next player act)", () =>
             {
                 Plugin.Logger.LogInfo($"[TURN] PASS TURN pressed ({CoopNet.Mode}); "
                     + $"active={TurnControl.Active} myTurn={TurnControl.IsMyTurn}");
                 TurnControl.RequestPassTurn();
             });
-            _battleSection.Add(_passTurnBtn);
+            // In the MAIN panel, not the debugging section (player report 2026-12-26:
+            // "the debug section is described as not needed in normal sessions").
+            // Handing over early is a normal play choice, not a recovery tool.
+            _passTurnBtn.style.display = new StyleEnum<DisplayStyle>(DisplayStyle.None);
+            _container.Add(_passTurnBtn);
 
             _forceBtn = MakeButton("FIX DESYNC", () =>
             {
@@ -1759,6 +1763,8 @@ public class CoopRunner : MonoBehaviour
                 _battleSection.style.display = new StyleEnum<DisplayStyle>(showBattle ? DisplayStyle.Flex : DisplayStyle.None);
                 if (_debugEmptyNote != null)
                     _debugEmptyNote.style.display = new StyleEnum<DisplayStyle>(showBattle ? DisplayStyle.None : DisplayStyle.Flex);
+                if (_passTurnBtn != null)
+                    _passTurnBtn.style.display = new StyleEnum<DisplayStyle>(showBattle ? DisplayStyle.Flex : DisplayStyle.None);
                 if (_sendSaveBtn != null)
                     _sendSaveBtn.style.display = new StyleEnum<DisplayStyle>(
                         CoopNet.Mode == CoopMode.Host ? DisplayStyle.Flex : DisplayStyle.None);
@@ -1775,7 +1781,7 @@ public class CoopRunner : MonoBehaviour
                 {
                     bool mine = TurnControl.Enabled && TurnControl.Active && TurnControl.IsMyTurn;
                     _passTurnBtn.SetEnabled(mine);
-                    _passTurnBtn.text = mine ? "PASS TURN TO PARTNER" : "PASS TURN (not your turn)";
+                    _passTurnBtn.text = mine ? "PASS TURN (let the next player act)" : "PASS TURN (not your turn)";
                 }
                 // Saving and restoring the battle are the host's alone.
                 var hostOnly = new StyleEnum<DisplayStyle>(host ? DisplayStyle.Flex : DisplayStyle.None);

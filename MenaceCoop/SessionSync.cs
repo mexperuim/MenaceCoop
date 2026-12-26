@@ -541,6 +541,9 @@ internal static class SessionSync
         Plugin.Logger.LogInfo("[SESSION] Guest battle starting; entry load screen cleared, will confirm ready once settled");
         LogVehicleLoadouts("battle start");
         GuestReload.OnGuestBattleStarted();
+        // No holder carried over from the last battle; the host's repeat names
+        // the real one within seconds.
+        TurnControl.Reset();
     }
 
     // A reloaded guest confirms only once it has caught up with the host's
@@ -713,6 +716,7 @@ internal static class SessionSync
 
     internal static void OnHostBattleStarted()
     {
+        TurnControl.Reset();   // fresh battle: round 1 decides the opener again
         _entryOnly = false;
         _hostPrepOpen = false;
         _battlePending = true;
