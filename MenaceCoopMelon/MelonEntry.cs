@@ -43,7 +43,7 @@ public class Plugin : MelonMod
     // than restarted, so a version number never means two different things. The
     // BepInEx build stays frozen at 3.14.0 as the last of its line. v5 is
     // reserved for more than two players (user, 2026-09-27).
-    public const string PluginVersion = "5.5.7";   // v5: 2-4 players (user 2026-10-04: release as v5)
+    public const string PluginVersion = "5.5.8";   // v5: 2-4 players (user 2026-10-04: release as v5)
     internal static string ReportedVersion = PluginVersion;   // what partners are told; only -coop_fakemodver (dev builds) changes it
 
     internal static LogShim Logger;
@@ -140,10 +140,10 @@ public class Plugin : MelonMod
         var main = MelonPreferences.CreateCategory(CatMain, "MenaceCoop");
         var net = MelonPreferences.CreateCategory(CatNet, "MenaceCoop - Network");
         var ui = MelonPreferences.CreateCategory(CatUI, "MenaceCoop - UI");
-        var dev = MelonPreferences.CreateCategory(CatDev, "MenaceCoop - Dev");
+        var dev = MelonPreferences.CreateCategory(CatDev, "MenaceCoop - Dev", is_hidden: true);
 
         ConfigWrittenBy = main.CreateEntry(InstallHygiene.WrittenByKey, PluginVersion, InstallHygiene.WrittenByKey,
-            "Which MenaceCoop version last wrote these settings. Used to warn when settings were carried over from an older install -- a value already present in MelonPreferences.cfg is never replaced by a changed default.");
+            "Which MenaceCoop version last wrote these settings. Used to warn when settings were carried over from an older install -- a value already present in MelonPreferences.cfg is never replaced by a changed default.", is_hidden: true);
 
         ModeSetting = net.CreateEntry("Mode", "Off", "Mode",
             "Auto-start role on launch: Off (use the in-game panel), Host, Guest");
@@ -158,9 +158,9 @@ public class Plugin : MelonMod
         PlayerName = net.CreateEntry("PlayerName", "", "PlayerName",
             "The name other players see for you. Empty = \"Player N\".");
         MaxPlayers = net.CreateEntry("MaxPlayers", 8, "MaxPlayers",
-            "Host only: most players in a session, the host included (2-8). Default 8 (user 2026-10-02).");
+            "Host only: most players in a session, the host included (2-8). Default 8.");
         InstallId = net.CreateEntry("InstallId", "", "InstallId",
-            "Generated on first launch; lets the host give you your own squads back when you rejoin. Leave it alone -- and do not copy it to another install.");
+            "Generated on first launch; lets the host give you your own squads back when you rejoin. Leave it alone -- and do not copy it to another install.", is_hidden: true);
         if (string.IsNullOrWhiteSpace(InstallId.Value))
         {
             InstallId.Value = Guid.NewGuid().ToString("N");
@@ -262,6 +262,16 @@ public class Plugin : MelonMod
         SteamSelfTest = dev.CreateEntry("SteamSelfTest", false, "SteamSelfTest",
             "Developer only. Lets two game windows on ONE Steam account connect to each other over Steam (lobby and all), told apart by network channel. Both windows need it on. Never needed by players.");
 #endif
+
+        // Hidden = settings menus leave them out and do not reset them. They stay in
+        // MelonPreferences.cfg, are read as before, and can still be edited there.
+        // Entry by entry as well: a menu may look at the entry and not at its category.
+        foreach (var e in dev.Entries) e.IsHidden = true;
+        int hidden = 0, shown = 0;
+        foreach (var c in new[] { main, net, ui, dev })
+            foreach (var e in c.Entries)
+                if (c.IsHidden || e.IsHidden) hidden++; else shown++;
+        Logger.LogInfo($"Settings: {shown} for players, {hidden} hidden from settings menus (InstallId hidden: {InstallId.IsHidden}, Dev hidden: {dev.IsHidden}).");
 
         // -coop_* launch arguments (dev rigs only) override the cfg for this run.
         LaunchArgs.Apply();

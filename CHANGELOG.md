@@ -10,6 +10,15 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.5.8 - 2026-12-28 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Changed
+
+- In-game settings menus no longer list the developer settings, the install id and the settings version. They are marked
+  hidden, stay in `UserData\MelonPreferences.cfg`, and your values are kept. No settings menu is needed.
+
 ## v5.5.7 - 2026-12-26 - MENACE v0.8.2
 
 Everyone in the session must update: players on different mod versions are refused.
