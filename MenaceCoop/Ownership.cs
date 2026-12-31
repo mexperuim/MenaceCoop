@@ -371,6 +371,11 @@ internal static class Ownership
             _owner[leader.Pointer] = seatOfSlot(i);
         }
         _active = _owner.Count > 0;
+        // The split names the real owners; one who is away right now has lent theirs
+        // to the host (LendToHost), and a rebuild must not forget that.
+        if (_active && CoopNet.Connected)
+            foreach (int seat in new HashSet<int>(_owner.Values))
+                if (seat != Peers.HostSeat && !Peers.IsConnected(seat)) LendToHost(seat);
     }
 
     // Called every frame from CoopRunner: ownership only exists inside the
