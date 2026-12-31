@@ -24,7 +24,7 @@ Everyone in the session must update: players on different mod versions are refus
 
 - With 3-4 players, the battle goes on after FIX DESYNC or a rejoin only when every player being reloaded is in. It could go on early, leaving squads on different tiles.
 - A player who drops and rejoins always gets their own squads and place back. Their squads could go to the host for good, with the PCs disagreeing on whose they are.
-- After STOP WAITING the turn no longer goes to the player who is still loading, and the banner says who is loading.
+- After STOP WAITING the others play on: the turn no longer goes to the player who is still loading, and their squads sit out until they are in.
 - Two players pressing FIX DESYNC at the same time could leave one of them paused for good.
 - A reload that fails is tried once more by itself, so a player is not left with their squads in the spawn area.
 - A slow PC is no longer given up on after a fixed time. The wait ends when the player is in, fails or leaves, or when the host presses STOP WAITING.
