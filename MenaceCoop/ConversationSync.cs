@@ -58,6 +58,7 @@ internal static class ConversationSync
         try { return p?.m_CurrentConvNode?.Guid ?? 0; } catch { return 0; }
     }
 
+    internal static bool ScreenOpen => OpenScreen() != null;
     private static ConversationUIScreen OpenScreen()
     {
         try
@@ -287,6 +288,7 @@ internal static class ConversationSync
             _endAt = UnityEngine.Time.realtimeSinceStartup + 1.5f;   // let a lockstep finish close it first
             return;
         }
+        GuestBrowse.Stop("the host opened an event");
         if (!TryApply(m, final: false))
             _pending.Add((m, UnityEngine.Time.realtimeSinceStartup + 8f));
     }

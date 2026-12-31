@@ -19,6 +19,7 @@ $stage = "$root\stage-melon"
 $m = Select-String -Path "$root\MenaceCoopMelon\MelonEntry.cs" -Pattern 'PluginVersion\s*=\s*"([^"]+)"'
 if (-not $m) { throw "Could not read PluginVersion from MelonEntry.cs" }
 $ver = $m.Matches[0].Groups[1].Value
+if (-not (Select-String -LiteralPath "$root\MenaceCoop-README.md" -SimpleMatch "# MenaceCoop v$ver (" -Quiet)) { throw "The README title does not say v$ver" }
 
 # Only a game that loads OUR dll locks it: the co-op rigs (the build deploys there).
 # Other test installs (MenaceA1, MenaceMO1, ...) load other mods and lock nothing of ours.

@@ -1,9 +1,40 @@
-﻿# MenaceCoop v5.5.6 (MelonLoader)
+﻿# MenaceCoop v5.6.0 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.6.0
+Everyone in the session must update.
+- Added: **Look around as a guest.** Between missions a guest can open Squads, the perk trees and O.C.I. with **Look around (view only)** in the Co-op panel. It is view only: every button that would change the campaign does nothing. It ends when you turn it off, or when the host starts a mission or an event.
+- Fixed: Log sharing: a "yes" now counts only on the PC it was given on. Before, a copied settings file could carry one player's yes to a friend's PC, and that log was shared without asking. If you had said yes, you are asked once more.
+- Fixed: The host's "one player at a time" setting now holds for everyone in the session. If it differed between PCs, they could show different players as acting.
+- Fixed: A name changed in a settings menu or in the settings file now reaches the other players too.
+- Fixed: After FIX DESYNC or a rejoin, a player could load forever if a drone had been deployed earlier in the battle and its squad had died since, or if the deployment placed nothing.
+- Fixed: STOP WAITING at the start of a mission: the turn no longer goes to the player who is still loading. They are brought into the battle properly when they are ready.
+- Fixed: A player whose reload failed twice no longer gets the turn; their squads sit out until they are brought back in with FIX DESYNC.
+- Fixed: While the host resumed a saved battle, the other player could briefly see a "Round desync" banner.
+- Fixed: A unit can no longer board something that does not take passengers when the players' boards differ.
+- Fixed: The host refuses messages that only a host may send, so a faulty or altered game cannot change the session.
+
+## What's new in v5.5.8
+Everyone in the session must update.
+- Added: shared logs. With your permission each game sends its co-op log to the other
+  players, so one bug report covers every PC. Private details are masked first.
+- Added: **SAVE BUG REPORT** in the Co-op panel puts those logs into one zip file.
+- Added: the log now records whose turn each PC thinks it is, every resync and every
+  refused order.
+- Fixed (3-4 players): after FIX DESYNC or a rejoin the battle goes on only when every
+  player being reloaded is in.
+- Fixed: a player who drops and rejoins always gets their own squads and place back.
+- Fixed: after STOP WAITING the others play on: the turn no longer goes to the player who is still loading, and their squads sit out until they are in.
+- Fixed: two players pressing FIX DESYNC at the same time could leave one paused for good.
+- Fixed: a failed reload is tried once more by itself, and a slow PC is no longer given up
+  on after a fixed time.
+- Fixed: FIX DESYNC also works when the players' maps differ.
+- Changed: in-game settings menus no longer list the developer settings, the install id
+  and the settings version.
 
 ## What's new in v5.5.6
 Tested on MENACE v0.8.2. **Everyone in the session must update:** players on different mod versions are refused.
@@ -270,6 +301,15 @@ save automatically.
 
 ## Reporting a problem
 
-Attach **`MelonLoader\Latest.log` from BOTH players' games** -- the two logs side by
-side are the most useful thing you can send. Note which skill or ship ability was used
-if the problem followed one.
+Open the Co-op panel and press **SAVE BUG REPORT** (LOGS AND BUG REPORTS). It makes one
+`bug-report-<time>.zip` in `UserData\MenaceCoop_Logs\` with your log and the logs the
+other players share. Attach that file, and say who was acting and what each player saw.
+
+**Shared logs.** The first time you play with others the mod asks whether to share your
+co-op log with the players in that session. Nothing is sent until you choose, and you can
+change it any time in the same part of the panel. Passwords, IP addresses, Steam IDs,
+e-mail addresses, your Windows user name and your PC's name are masked before anything is
+sent. Player names are not masked. The log goes only to the games in your session.
+
+If somebody does not share, attach **`MelonLoader\Latest.log`** from their PC too. That
+file is not masked.

@@ -33,7 +33,7 @@ public class CoopRunner : MonoBehaviour
     private static Button _hostBtn;
     private static Button _joinBtn;
     private static Button _discBtn;
-    private static Button _letMeClickBtn;   // guest, strategy layer: StrategyMirror.ToggleFreeClicks
+    private static Button _lookAroundBtn;   // guest, strategy layer: GuestBrowse
     private static Button _sendSaveBtn, _resumeBattleBtn, _stopWaitingBtn;
     private static VisualElement _steamRow;
     private static VisualElement _cursorSection;
@@ -80,6 +80,7 @@ public class CoopRunner : MonoBehaviour
         SteamLobby.Tick();
         VersionGate.Tick();
         LegacySaveNotice.Tick();
+        Peers.DrainLost();
 
 #if COOP_DEVTOOLS
         while (NetLag.TryNext(out var msg))   // dev: optional simulated slow link
@@ -108,8 +109,12 @@ public class CoopRunner : MonoBehaviour
         DebugSync.ProbeSkybotsTick();
 #if COOP_DEVTOOLS
         LateOrders.Tick();
+        Relay.DevTamperTick();
+        BrowseTest.Tick();
 #endif
         TryPendingAutoConnect();
+        try { SharedLog.Tick(); UpdateShareLogUi(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] SharedLog: {e.Message}"); }
+        try { TurnTrace.Tick(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] TurnTrace: {e.Message}"); }
 
         // Track real user input: the ManualTurnEnd gate distinguishes the End
         // Turn button/hotkey (always right after a click or key press) from the
@@ -157,6 +162,8 @@ public class CoopRunner : MonoBehaviour
         try { SessionSync.Update(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] SessionSync: {e.Message}"); }
         try { SelfTest.Tick(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] SelfTest: {e.Message}"); }
         try { UiAutopilot.Tick(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] UiAutopilot: {e.Message}"); }
+        try { Peers.Tick(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] Peers: {e.Message}"); }
+        try { GuestBrowse.Tick(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] GuestBrowse: {e.Message}"); }
         try { StrategyMirror.Tick(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] StrategyMirror: {e.Message}"); }
         Ownership.UpdateLifecycle();
         UpdatePanelDrag();
@@ -222,6 +229,85 @@ public class CoopRunner : MonoBehaviour
             try { MelonLoader.MelonPreferences.Save(); } catch (Exception e) { Plugin.Logger.LogWarning($"[UI] Could not save the settings: {e.Message}"); }
         });
         return b;
+    }
+
+    // SHARED LOGS: asked once, the first time this game is connected (SharedLog).
+    private static VisualElement _shareAsk;
+    private static Button _shareToggle;
+    private static Label _reportLabel;
+
+    private static string ShareText => "Share my log with the players: " + (SharedLog.Sharing ? "ON" : SharedLog.Answered ? "OFF" : "OFF (not chosen yet)");
+
+    private static void AddShareLogSection()
+    {
+        var header = new Label("LOGS AND BUG REPORTS");
+        StyleLabel(header);
+        header.style.unityFontStyleAndWeight = FontStyle.Bold;
+        header.style.marginTop = new StyleLength(6f);
+        _container.Add(header);
+        _shareToggle = MakeButton(ShareText, () => SharedLog.Choose(!SharedLog.Sharing));
+        _container.Add(_shareToggle);
+        _container.Add(MakeButton("SAVE BUG REPORT", SharedLog.SaveReport));
+        _reportLabel = new Label("One file with this PC's log and the logs the other players share.");
+        StyleLabel(_reportLabel);
+        _reportLabel.style.fontSize = new StyleLength(11f);
+        _reportLabel.style.whiteSpace = new StyleEnum<WhiteSpace>(WhiteSpace.Normal);
+        _container.Add(_reportLabel);
+    }
+
+    private static void UpdateShareLogUi()
+    {
+        if (_shareToggle != null && _shareToggle.text != ShareText) _shareToggle.text = ShareText;
+        string rep = SharedLog.ReportStatus;
+        if (_reportLabel != null && rep != "" && _reportLabel.text != rep) _reportLabel.text = rep;
+
+        bool ask = CoopNet.Connected && !SharedLog.Answered && _root != null;
+        if (!ask) { if (_shareAsk?.parent != null) _shareAsk.RemoveFromHierarchy(); return; }
+        if (_shareAsk == null) _shareAsk = BuildShareAsk();
+        if (_shareAsk.parent == null) { _root.Add(_shareAsk); Plugin.Logger.LogInfo("[LOGS] Asked whether to share this log"); }
+    }
+
+    // Only the box takes clicks: the rest of the screen stays usable behind it.
+    private static VisualElement BuildShareAsk()
+    {
+        var row = new VisualElement();
+        row.pickingMode = PickingMode.Ignore;
+        row.style.position = new StyleEnum<Position>(Position.Absolute);
+        row.style.left = new StyleLength(0f);
+        row.style.right = new StyleLength(0f);
+        row.style.top = new StyleLength(110f);
+        row.style.alignItems = new StyleEnum<Align>(Align.Center);
+        var box = new VisualElement();
+        box.style.width = new StyleLength(560f);
+        box.style.paddingLeft = box.style.paddingRight = new StyleLength(16f);
+        box.style.paddingTop = box.style.paddingBottom = new StyleLength(12f);
+        box.style.backgroundColor = new StyleColor(new Color(0.07f, 0.08f, 0.07f, 0.97f));
+        SetBorder(box, 1f, BorderCol);
+        var title = new Label("SHARE YOUR CO-OP LOG WITH THE PLAYERS YOU PLAY WITH?");
+        StyleLabel(title);
+        title.style.unityFontStyleAndWeight = FontStyle.Bold;
+        title.style.fontSize = new StyleLength(16f);
+        box.Add(title);
+        foreach (string t in new[]
+        {
+            "Then one player's bug report shows what happened on every PC.",
+            "Passwords, IP addresses, Steam IDs, your Windows user name and your PC's name are masked before anything is sent.",
+            "It goes only to the games of the players in your session, now and in later sessions: not to a website, and not to the people who make the mod.",
+            "Nothing is sent until you choose. You can change it later in the co-op panel, under LOGS AND BUG REPORTS.",
+        })
+        {
+            var l = new Label(t);
+            StyleLabel(l);
+            l.style.whiteSpace = new StyleEnum<WhiteSpace>(WhiteSpace.Normal);
+            l.style.marginTop = new StyleLength(6f);
+            box.Add(l);
+        }
+        var yes = MakeButton("Share my log", () => SharedLog.Choose(true));
+        yes.style.marginTop = new StyleLength(10f);
+        box.Add(yes);
+        box.Add(MakeButton("Don't share", () => SharedLog.Choose(false)));
+        row.Add(box);
+        return row;
     }
 
     private static void SendCursor()
@@ -730,8 +816,8 @@ public class CoopRunner : MonoBehaviour
             _steamHostBtn = MakeButton("Host (Steam)", () => StartNetSteam(CoopMode.Host));
             _steamJoinBtn = MakeButton("Join (Steam)", () => StartNetSteam(CoopMode.Guest));
             _discBtn = MakeButton("Disconnect", CoopNet.Stop);
-            _letMeClickBtn = MakeButton(LetMeClickText(), StrategyMirror.ToggleFreeClicks);
-            _letMeClickBtn.style.display = new StyleEnum<DisplayStyle>(DisplayStyle.None);
+            _lookAroundBtn = MakeButton(GuestBrowse.ButtonText(), GuestBrowse.Toggle);
+            _lookAroundBtn.style.display = new StyleEnum<DisplayStyle>(DisplayStyle.None);
             // HOST: the waits for players to load have no clock (user, 2026-10-30)
             // -- a person ends one that will never finish. Shown only while waiting.
             _stopWaitingBtn = MakeButton("STOP WAITING FOR PLAYERS", SessionSync.StopWaiting);
@@ -808,31 +894,7 @@ public class CoopRunner : MonoBehaviour
             _passTurnBtn.style.display = new StyleEnum<DisplayStyle>(DisplayStyle.None);
             _container.Add(_passTurnBtn);
 
-            _forceBtn = MakeButton("FIX DESYNC", () =>
-            {
-                // SAY SOMETHING, ALWAYS. Testers reported this button "does not
-                // appear to do anything" -- it was in fact working every time
-                // (the host logged three forced pushes in the Zeta run), but it
-                // pushes UNIT STATE, and their actual fault was a diverged MAP.
-                // Repositioning units onto a board that is itself different
-                // cannot help, so the visible result was nothing changing. An
-                // action with no feedback is indistinguishable from a dead
-                // button; this one now reports what it did and, when the map is
-                // known to differ, says plainly why it will not be enough.
-                Plugin.Logger.LogInfo("[DESYNC] FIX DESYNC pressed by "
-                    + (CoopNet.Mode == CoopMode.Host ? "host" : "guest"));
-                if (TerrainCheck.Mismatched)
-                {
-                    Plugin.Logger.LogWarning("[DESYNC] ...but the MAPS DIFFER. Forcing unit positions cannot fix terrain.");
-                    CoopRunner.ShowDesyncWarning(
-                        "The two maps are different -- forcing positions cannot fix that.");
-                    return;
-                }
-                // Rebuild the guest's battle from the host's (GuestReload). The
-                // unit-state push could not repair engine bookkeeping it cannot
-                // reach, which is why it "never fixed anything".
-                GuestReload.Start(CoopNet.Mode == CoopMode.Host ? "host pressed FIX DESYNC" : "guest pressed FIX DESYNC");
-            });
+            _forceBtn = MakeButton("FIX DESYNC", FixDesyncPressed);
             _battleSection.Add(_forceBtn);
 
             _saveBattleBtn = MakeButton("SAVE BATTLE STATE", () =>
@@ -967,6 +1029,8 @@ public class CoopRunner : MonoBehaviour
             versionHeader.style.marginTop = new StyleLength(6f);
             _container.Add(versionHeader);
             _container.Add(MakeToggle(VersionGate.SettingLabel + ": ", Plugin.AllowDifferentModVersions));
+
+            AddShareLogSection();
 
             // On-screen notifications. Some players find the orange banner
             // firing constantly during a battle distracting -- turning it off
@@ -1550,11 +1614,6 @@ public class CoopRunner : MonoBehaviour
         RefreshAssignVisuals();
     }
 
-    private static string LetMeClickText()
-        => StrategyMirror.FreeClicks
-            ? $"Hold my clicks again ({StrategyMirror.FreeClicksLeft}s)"
-            : $"Let me click ({StrategyMirror.FreeClickSeconds:F0}s, view only)";
-
     private static Button MakeButton(string label, Action onClick)
     {
         var btn = new Button();
@@ -1735,12 +1794,12 @@ public class CoopRunner : MonoBehaviour
         // Cursor/line options and the battle controls are battle-only (menu
         // clutter otherwise).
         bool inBattle = Menace.Tactical.TacticalManager.Get() != null;
-        if (_letMeClickBtn != null && Time.frameCount % 15 == 0)
+        if (_lookAroundBtn != null && Time.frameCount % 15 == 0)
         {
             bool offer = CoopNet.Mode == CoopMode.Guest && CoopNet.Connected && !inBattle;
-            _letMeClickBtn.style.display = new StyleEnum<DisplayStyle>(offer ? DisplayStyle.Flex : DisplayStyle.None);
-            string t = LetMeClickText();
-            if (offer && _letMeClickBtn.text != t) _letMeClickBtn.text = t;
+            _lookAroundBtn.style.display = new StyleEnum<DisplayStyle>(offer ? DisplayStyle.Flex : DisplayStyle.None);
+            string t = GuestBrowse.ButtonText();
+            if (offer && _lookAroundBtn.text != t) _lookAroundBtn.text = t;
         }
         if (_stopWaitingBtn != null && Time.frameCount % 15 == 0)
         {
@@ -1816,7 +1875,7 @@ public class CoopRunner : MonoBehaviour
             _buttonRow.Add(_discBtn);
             if (CoopNet.Mode == CoopMode.Host && CoopNet.Transport == TransportKind.Steam)
                 _steamRow.Add(_steamInviteBtn);
-            _buttonRow.Add(_letMeClickBtn);
+            _buttonRow.Add(_lookAroundBtn);
             _buttonRow.Add(_stopWaitingBtn);
             // "Sync partner to my game" now lives in DEBUG SETTINGS: it reloads
             // the partner's entire session from a save, which is a recovery
@@ -2557,6 +2616,17 @@ public class CoopRunner : MonoBehaviour
             ? new Color(0.10f, 0.45f, 0.15f, 0.94f)     // your turn -- green
             : new Color(0.30f, 0.30f, 0.34f, 0.94f));   // waiting -- neutral grey
         if (_phaseBanner.parent == null) _root.Add(_phaseBanner);
+    }
+
+    // Rebuilds the guest's whole battle from the host's (GuestReload), the map included.
+    // It used to refuse while the maps differ, from the time it only moved units. One
+    // differing tile was enough, so it did nothing for the player who needed it (#115).
+    internal static void FixDesyncPressed()
+    {
+        bool host = CoopNet.Mode == CoopMode.Host;
+        Plugin.Logger.LogInfo("[DESYNC] FIX DESYNC pressed by " + (host ? "host" : "guest")
+            + (TerrainCheck.Mismatched ? " (the maps differ; the reload builds this one again)" : ""));
+        GuestReload.Start(host ? "host pressed FIX DESYNC" : "guest pressed FIX DESYNC");
     }
 
     internal static void ShowDesyncWarning(string text)

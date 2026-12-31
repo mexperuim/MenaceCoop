@@ -216,6 +216,9 @@ internal static class GuestReload
         if (!Ownership.IsKnownPlayerUnit(user)) return;
         AddToJournal(_lastSkill);
         _lastSummonJournaled = _lastSkill;
+#if COOP_DEVTOOLS
+        DebugSync.NoteDeployer(user);
+#endif
         Plugin.Logger.LogInfo($"[RELOAD] Journaled summon: {_lastSkill.SkillId} by {DesyncDetector.TemplateNameOf(user)} -> ({_lastSkill.TX},{_lastSkill.TY})");
     }
 
@@ -364,14 +367,56 @@ internal static class GuestReload
     // setfac waits too: an abandoned transport must be moved first.
     private static bool _lateReplayed, _deathsRetried;
     private static readonly HashSet<IntPtr> _deathsApplied = new();
-    private static int _summonsAwaited;
+
+    // Deploys the engine is running right now, by the unit that deploys. Only what was
+    // accepted counts, and each one ends when its unit has spawned OR the deployer is done
+    // with it: a deploy that places nothing used to hold this player for good.
+    private static readonly List<Actor> _deploying = new();
+    private static bool _countDeploys;
+
+    internal static void NoteReplayedSkill(Actor a)
+    {
+        if (_countDeploys && GuestCatchingUp && a != null) _deploying.Add(a);
+    }
+
+    private static bool DeploysRunning()
+    {
+        for (int i = _deploying.Count - 1; i >= 0; i--)
+        {
+            if (Deploying(_deploying[i])) continue;
+            _deploying.RemoveAt(i);
+            Plugin.Logger.LogWarning($"[RELOAD] A deploy ended without a unit ({_deploying.Count} still running)");
+        }
+        return _deploying.Count > 0 || Replication.SkillDeferred;
+    }
+
+    private static bool Deploying(Actor a)
+    {
+        try { return TacticalManager.IsSkillBusy() || (a.GetSkills()?.IsBusy() ?? false); }
+        catch { return false; }
+    }
+
+    // A unit that deployed something and died later: its death waits until the deploy has
+    // been replayed, or nobody is there to deploy (the deaths go in first).
+    private static bool DiedAfterDeploying(CoopMsg death)
+    {
+        if (death.T != "adie") return false;
+        foreach (var b in _buffer)
+        {
+            if (ReferenceEquals(b, death)) return false;
+            if (b.T == "skill" && (death.RId >= 0 ? b.RId == death.RId : death.CId >= 0 && b.CId == death.CId)) return true;
+        }
+        return false;
+    }
 
     // Client, mid catch-up: a replayed deploy's minion has spawned.
     internal static void NoteSummonLanded(Actor user)
     {
-        if (!GuestCatchingUp || _summonsAwaited <= 0 || user == null || !Ownership.IsKnownPlayerUnit(user)) return;
-        _summonsAwaited--;
-        Plugin.Logger.LogInfo($"[RELOAD] Summon landed ({_summonsAwaited} still to come)");
+        if (!GuestCatchingUp || user == null || !Ownership.IsKnownPlayerUnit(user)) return;
+        bool busy = Deploying(user);
+        int at = _deploying.FindIndex(a => a.Pointer == user.Pointer);
+        if (at >= 0) _deploying.RemoveAt(at);
+        Plugin.Logger.LogInfo($"[RELOAD] Summon landed ({_deploying.Count} still to come; {(at >= 0 ? "awaited" : "not awaited")}, deployer {(busy ? "busy" : "not busy")})");
     }
 
     private static bool AfterFirstPass(CoopMsg b) => b.T == "setfac" || b.T == "dbg" || b.T == "skill";
@@ -398,7 +443,77 @@ internal static class GuestReload
     // ---- HOST: run a reload -----------------------------------------------
     internal static bool HostActive;
     private static float _hostSince;
-    private const float HostFailsafe = 240f;
+
+    // NO CLOCK ENDS THE WAIT (user rule). It used to be given up after 240 s on both
+    // sides, which also gave up on a PC that was only slow, and left it in spawn while the
+    // others played on (#115). The host goes on when a player reports that they are in
+    // ("ready") or that it failed ("reloadfail"), when they leave the session, when the
+    // battle ends, or when a person presses STOP WAITING.
+    // _late: players somebody stopped waiting for. They are still loading; when they get
+    // here their board is older than ours, so they are brought in properly then.
+    private static readonly HashSet<int> _late = new();
+
+    // HOST: play went on without this player, who is still loading.
+    internal static bool StillLoading(int seat) => _late.Contains(seat) || _failed.Contains(seat);
+
+    // Players whose reload failed twice: their board is not the battle. Like a late player
+    // they get no turn and their squads sit the round out, until they are brought in again
+    // (FIX DESYNC). Not _late: their "ready" must not start a third reload by itself.
+    private static readonly HashSet<int> _failed = new();
+
+    // HOST, STOP WAITING at the start of a mission: whoever is not in yet is late, exactly
+    // as in a reload, and is brought in properly when their battle has loaded.
+    internal static void NoteLateAtStart()
+    {
+        foreach (int x in Peers.SessionSeats())
+            if (x > 0 && Peers.IsConnected(x) && !Peers.IsReady(x)) _late.Add(x);
+        Plugin.Logger.LogWarning($"[RELOAD] The mission starts without seat(s) {string.Join(",", _late)}; they come in when they have loaded");
+    }
+
+    internal static void StopWaiting()
+    {
+        if (LocalCatchingUp) { Finish(false, "STOP WAITING pressed"); return; }
+        if (!HostActive) return;
+        if (_target > 0) _late.Add(_target);
+        else { foreach (int x in _loading) _late.Add(x); _loading.Clear(); }
+        Plugin.Logger.LogWarning($"[RELOAD] Going on without seat(s) {string.Join(",", _late)}; they come in when they have loaded");
+        EndHost("STOP WAITING pressed");
+    }
+
+    // A player reported that their reload failed. again = it wants another try.
+    private static void HandleFailed(int seat, bool again, string why)
+    {
+        Plugin.Logger.LogError($"[RELOAD] {Peers.NameOf(seat)} could not get into the battle: {why}{(again ? " -- trying again" : "")}");
+        _late.Remove(seat);
+        if (!again) _failed.Add(seat);
+        if (again) { Again(seat, "second try after: " + why); return; }
+        CoopRunner.ShowVersionWarning($"{Peers.NameOf(seat)} could not get back into the battle ({why}). Press FIX DESYNC to try again.", sticky: true);
+        if (!HostActive) return;
+        _loading.Remove(seat);   // everyone reloading: Tick ends it once nobody is loading
+        if (_target == seat) EndHost(why);
+    }
+
+    // Bring this player in from the start again, without letting the others go in between.
+    private static void Again(int seat, string why)
+    {
+        if (!HostActive) { Start(why, seat); return; }
+        _loading.Remove(seat);
+        _in.Remove(seat);
+        if (!_rejoinQueue.Contains(seat)) _rejoinQueue.Add(seat);
+        if (_target == seat) EndHost(why);
+    }
+
+    // The battle is over here: whoever is still loading into it can stop.
+    private static void CancelLoading()
+    {
+        foreach (int x in Peers.SessionSeats())
+            if (x > 0 && (x == _target || _loading.Contains(x) || _late.Contains(x) || _rejoinQueue.Contains(x)))
+                CoopNet.SendTo(new CoopMsg { T = "reloadstop" }, x);
+        _loading.Clear();
+        _late.Clear();
+        _failed.Clear();
+        _rejoinQueue.Clear();
+    }
 
     // v5: the client being reloaded (-1 = every client: a host-side FIX DESYNC or
     // battle resume reloads them all). A client's own request or a mid-battle
@@ -445,6 +560,37 @@ internal static class GuestReload
         CoopRunner.ShowDesyncWarning($"{who} left -- game resumed");
     }
 
+    // EVERYONE RELOADS (FIX DESYNC on the host, a resumed battle): who is still loading.
+    // The first player back used to end the pause for all, and could move while another
+    // was still loading: that one drops live moves and then gets the older board (#115).
+    // Now those who are in wait, with the ordinary "X is rejoining" pause.
+    // Not Peers.AllClientsReady: a player joining meanwhile waits in _rejoinQueue for this
+    // reload to end, so counting them here would never end it.
+    private static readonly HashSet<int> _loading = new();
+    private static readonly HashSet<int> _in = new();
+    private static int _heldFor = -1;
+
+    // True = somebody is still loading, keep the pause.
+    private static bool HoldForOthers()
+    {
+        var seats = new HashSet<int>(Peers.SessionSeats());
+        _loading.RemoveWhere(x => !seats.Contains(x) || _rejoinQueue.Contains(x));
+        if (_loading.Count == 0) return false;
+        int next = int.MaxValue;
+        foreach (int x in _loading) if (x < next) next = x;
+        if (next != _heldFor)
+        {
+            _heldFor = next;
+            RejoiningName = Peers.NameOf(next);
+            CoopRunner.SetSyncBlocker(true, $"{RejoiningName.ToUpperInvariant()} IS REJOINING -- PLEASE WAIT");
+            foreach (int x in _in) SendHold(x);
+        }
+        return true;
+    }
+
+    private static void SendHold(int seat)
+        => CoopNet.SendTo(new CoopMsg { T = "rjhold", Prm = _heldFor, Data = RejoiningName }, seat);
+
     private static void Out(CoopMsg m)
     {
         if (_target > 0) CoopNet.SendTo(m, _target); else CoopNet.Send(m);
@@ -454,7 +600,8 @@ internal static class GuestReload
     {
         if (CoopNet.Mode != CoopMode.Host)
         {
-            CoopNet.Send(new CoopMsg { T = "reqreload", Data = why });
+            // Prm 1: we are stuck in a reload already, start it over.
+            CoopNet.Send(new CoopMsg { T = "reqreload", Data = why, Prm = GuestCatchingUp ? 1 : 0 });
             CoopNet.Status = "Asked the host to reload you into the battle";
             Plugin.Logger.LogInfo($"[RELOAD] Asked the host for a reload ({why})");
             return;
@@ -486,6 +633,10 @@ internal static class GuestReload
 
         HostActive = true;
         _target = target;
+        _loading.Clear(); _in.Clear(); _heldFor = -1;
+        if (target > 0) { _late.Remove(target); _failed.Remove(target); } else { _late.Clear(); _failed.Clear(); }
+        if (target <= 0)
+            foreach (int x in Peers.SessionSeats()) if (x > 0) _loading.Add(x);
         _hostSince = UnityEngine.Time.realtimeSinceStartup;
         int round = 0;
         try { round = tm.GetRound(); } catch { }
@@ -513,7 +664,7 @@ internal static class GuestReload
         Out(new CoopMsg { T = "startmission", MIdx = _missionIdx, Seed = _seed, Data = _deploy, FName = _saveName });
     }
 
-    private static void HandleCatchRequest()
+    private static void HandleCatchRequest(int from)
     {
         var tm = TacticalManager.Get();
         if (CoopNet.Mode != CoopMode.Host || tm == null) return;
@@ -524,33 +675,67 @@ internal static class GuestReload
             HostActive = true;
             _hostSince = UnityEngine.Time.realtimeSinceStartup;
             DesyncDetector.StartSyncPause("guest catching up", notifyPartner: false, hostPush: false);
+            // The others wait too: a move they make now would be missing on this board.
+            if (from > 0)
+            {
+                _late.Remove(from);
+                _failed.Remove(from);
+                RejoiningName = Peers.NameOf(from);
+                CoopRunner.SetSyncBlocker(true, $"{RejoiningName.ToUpperInvariant()} IS REJOINING -- PLEASE WAIT");
+                CoopNet.Send(new CoopMsg { T = "rjhold", Prm = from, Data = RejoiningName });
+            }
         }
+        // Asked twice because the first answer was slow: the second replaces it.
+        Answer(new CoopMsg { T = "cu:begin" }, from);
         foreach (var j in _journal)
         {
             var c = j.Clone();
             c.T = "cu:" + j.T;
             c.To = -1;
-            Out(c);
+            Answer(c, from);
         }
         var pending = DelayedOffmapSync.BuildPending();   // #36
-        if (pending != null) { pending.T = "cu:" + pending.T; Out(pending); }
+        if (pending != null) { pending.T = "cu:" + pending.T; Answer(pending, from); }
         int round = tm.GetRound();
-        Out(new CoopMsg
+        Answer(new CoopMsg
         {
             T = "catchup", Prm = round, MIdx = tm.GetActiveFactionID(),
             Data = DesyncDetector.BuildSnapshotFor(tm)
-        });
-        Plugin.Logger.LogInfo($"[RELOAD] Guest asked to catch up: sent {_journal.Count} journal entr{(_journal.Count == 1 ? "y" : "ies")} + round {round} + snapshot");
+        }, from);
+        Plugin.Logger.LogInfo($"[RELOAD] Player {from + 1} asked to catch up: sent {_journal.Count} journal entr{(_journal.Count == 1 ? "y" : "ies")} + round {round} + snapshot");
+    }
+
+    // Only to the one who asked. To all, every player got every other player's journal
+    // too, and replayed its entries twice.
+    private static void Answer(CoopMsg m, int from)
+    {
+        if (from > 0) CoopNet.SendTo(m, from); else Out(m);
     }
 
     // The guest's "ready" after a catch-up ends the reload (Replication "ready").
     internal static void OnPartnerReady(int from = -1)
     {
+        // Somebody stopped waiting for this one and play went on: its board is old.
+        if (from > 0 && _late.Remove(from)) { Start("loaded after the others went on", from); return; }
         if (!HostActive) return;
         if (_target > 0 && from > 0 && from != _target) return;   // another client's ready
+        if (_target <= 0 && from > 0)
+        {
+            _loading.Remove(from);
+            _in.Add(from);
+            int before = _heldFor;
+            if (HoldForOthers())
+            {
+                if (_heldFor == before) SendHold(from);   // the others have been told already
+                Plugin.Logger.LogWarning($"[RELOAD] {Peers.NameOf(from)} is in; still loading: {_loading.Count} -- pause held");
+                return;
+            }
+        }
         EndHost("guest caught up and ready");
         // The map fingerprint was compared against the guest's OLD battle; check
         // the regenerated one.
+        // Not while the next in line is still on its old board: a false MAPS DIFFER there.
+        if (HostActive) return;
         try { TerrainCheck.Publish(TacticalManager.Get()); } catch { }
     }
 
@@ -569,10 +754,13 @@ internal static class GuestReload
         {
             int next = _rejoinQueue[0];
             _rejoinQueue.RemoveAt(0);
-            Plugin.Logger.LogWarning($"[RELOAD] {RejoiningName} is in ({why}); bringing in {Peers.NameOf(next)} next -- pause held");
+            Plugin.Logger.LogWarning($"[RELOAD] Done with {RejoiningName} ({why}); bringing in {Peers.NameOf(next)} next -- pause held");
             Start("partner joined mid-battle (queued)", next);
             if (HostActive) return;   // started: the pause carries on
         }
+        if (_target <= 0 && _heldFor > 0 && CoopNet.Connected)
+            CoopNet.Send(new CoopMsg { T = "rjdone", Prm = Peers.HostSeat, Data = RejoiningName });
+        _loading.Clear(); _in.Clear(); _heldFor = -1;
         if (_target > 0 && CoopNet.Connected) CoopNet.Send(new CoopMsg { T = "rjdone", Prm = _target, Data = RejoiningName });
         RejoiningName = null;
         DesyncDetector.EndSyncPause(why);
@@ -590,7 +778,38 @@ internal static class GuestReload
     private static int _targetRound, _targetFaction, _roundTries, _lastRound, _dropped;
     private static string _snapshot;
     private static readonly List<CoopMsg> _buffer = new();
-    private const float GuestFailsafe = 240f;
+    private static float _reportedAt;
+
+    // What this PC is doing, for the host's log and status line (and our own log).
+    private static void Report(string state)
+    {
+        _reportedAt = UnityEngine.Time.realtimeSinceStartup;
+        if (!_local && CoopNet.Connected) CoopNet.Send(new CoopMsg { T = "reloadstate", Data = state });
+    }
+
+    private static string WaitingFor(bool settled)
+    {
+        switch (_phase)
+        {
+            case Phase.WaitBattle: return "still loading the battle";
+            case Phase.WaitData: return "waiting for the host's state";
+            default:
+                return !settled ? "waiting for units to stop moving"
+                    : _deploying.Count > 0 ? $"waiting for {_deploying.Count} deployed unit(s) to land"
+                    : DesyncDetector.HardSnapshotPending ? "placing the units"
+                    : DesyncDetector.RestoreMovesOutstanding ? "checking the units' places"
+                    : "catching up";
+        }
+    }
+
+    // The entry itself failed (save unreadable, mission would not start...). True = this was
+    // a reload, and it has been reported as one.
+    internal static bool EntryFailed(string why)
+    {
+        if (_local || _phase == Phase.Idle) return false;
+        Finish(false, why);
+        return true;
+    }
     // Our own replay of the journal goes through Replication.Apply, and must not
     // be caught by the drop filter it exists to get past.
     private static bool _replaying;
@@ -638,6 +857,18 @@ internal static class GuestReload
 
     private static void Arm(CoopMsg m)
     {
+        // WE MAY HAVE BEEN WAITING FOR ANOTHER PLAYER. That pause ends on their "rjdone",
+        // but once the host brings US in, the only one it sends names us, and OtherRejoined
+        // skips that: we caught up and then stayed paused for good (#115). Our own reload
+        // replaces the wait.
+#if COOP_DEVTOOLS
+        if (DebugSync.Has("oldhold")) Plugin.Logger.LogWarning("[DEBUG] scenario oldhold: keeping the old wait, as before 5.5.8");
+        else
+#endif
+        {
+            ClearRejoining();
+            DesyncDetector.EndSyncPause("we are being reloaded ourselves", quiet: true);
+        }
         _phase = Phase.WaitBattle;
         _armedAt = _phaseAt = UnityEngine.Time.realtimeSinceStartup;
         _oldBattle = TacticalManager.Get()?.Pointer ?? IntPtr.Zero;
@@ -650,6 +881,7 @@ internal static class GuestReload
         CoopRunner.SetSyncBlocker(true, "RELOADING THE BATTLE FROM THE HOST -- PLEASE WAIT");
         CoopNet.Status = "Reloading the battle from the host...";
         Plugin.Logger.LogWarning($"[RELOAD] Host is reloading us into its battle ({m.Data}); host round {m.Prm}");
+        Report("loading the battle");
     }
 
     // SessionSync.OnGuestBattleStarted -- the regenerated battle is up.
@@ -667,6 +899,7 @@ internal static class GuestReload
         _phase = p;
         _phaseAt = UnityEngine.Time.realtimeSinceStartup;
         Plugin.Logger.LogInfo($"[RELOAD] -> {p}: {why}");
+        Report(why);
     }
 
     // Replication.Apply calls this first; true = consumed.
@@ -677,8 +910,16 @@ internal static class GuestReload
         {
             switch (m.T)
             {
-                case "reqreload": Start("guest asked: " + (m.Data ?? "FIX DESYNC"), m.From); return true;
-                case "catchreq": if (!HostActive) _target = m.From; HandleCatchRequest(); return true;
+                case "reqreload":
+                    if (m.Prm == 1 && m.From > 0) Again(m.From, "guest asked again: " + (m.Data ?? "FIX DESYNC"));
+                    else Start("guest asked: " + (m.Data ?? "FIX DESYNC"), m.From);
+                    return true;
+                case "reloadfail": HandleFailed(m.From, m.Prm == 1, m.Data ?? "unknown"); return true;
+                case "reloadstate":
+                    Plugin.Logger.LogInfo($"[RELOAD] {Peers.NameOf(m.From)} reports: {m.Data}");
+                    if (HostActive) CoopNet.Status = $"{Peers.NameOf(m.From)}: {m.Data}";
+                    return true;
+                case "catchreq": if (!HostActive) _target = m.From; HandleCatchRequest(m.From); return true;
             }
             Note(m);
             return false;
@@ -686,6 +927,13 @@ internal static class GuestReload
         switch (m.T)
         {
             case "reload": Arm(m); return true;
+            case "reloadstop":
+                if (_phase == Phase.Idle) return true;
+                Plugin.Logger.LogWarning($"[RELOAD] The host's battle is over -- reload stopped in phase {_phase}");
+                Clear();
+                CoopRunner.SetSyncBlocker(false);
+                return true;
+            case "cu:begin": if (_phase == Phase.WaitData) _buffer.Clear(); return true;
             case "catchup":
                 if (_phase != Phase.WaitData) { Plugin.Logger.LogWarning($"[RELOAD] Catch-up data arrived in phase {_phase}; ignored"); return true; }
                 _targetRound = m.Prm;
@@ -702,6 +950,7 @@ internal static class GuestReload
         }
         if (m.T.StartsWith("cu:"))
         {
+            if (_phase != Phase.WaitData) return true;   // a second answer; the first is in use
             var c = m.Clone();
             c.T = m.T.Substring(3);
             _buffer.Add(c);
@@ -730,23 +979,47 @@ internal static class GuestReload
     {
         if (CoopNet.Mode == CoopMode.Host)
         {
-            // The client being reloaded dropped again: nobody to wait for.
-            if (HostActive && _target > 0 && !Peers.SessionSeats().Contains(_target))
-                EndHost("the rejoining player left again");
-            if (HostActive && (!CoopNet.Connected
-                || UnityEngine.Time.realtimeSinceStartup - _hostSince > HostFailsafe
-                || TacticalManager.Get() == null))
-                EndHost(!CoopNet.Connected ? "partner disconnected" : "failsafe -- the guest never caught up");
+            if ((HostActive || _late.Count > 0 || _failed.Count > 0) && CoopNet.Connected && TacticalManager.Get() == null) CancelLoading();
+            if (HostActive)
+            {
+                if (!CoopNet.Connected) EndHost("partner disconnected");
+                else if (TacticalManager.Get() == null) EndHost("the battle is over");
+                // The client being reloaded dropped again: nobody to wait for.
+                else if (_target > 0 && !Peers.SessionSeats().Contains(_target)) EndHost("the rejoining player left again");
+                // Everyone reloading: the last one still loading left, failed or is queued.
+                else if (_target <= 0 && !HoldForOthers()) EndHost("nobody is loading any more");
+#if COOP_DEVTOOLS
+                else if (DebugSync.Has("stopwait") && !_devStopped && UnityEngine.Time.realtimeSinceStartup - _hostSince > 60f)
+                {
+                    _devStopped = true;
+                    Plugin.Logger.LogWarning("[DEBUG] scenario stopwait: pressing STOP WAITING");
+                    SessionSync.StopWaiting();
+                }
+#endif
+            }
             if (!_local) return;   // the host runs the phases only when resuming a save
         }
         if (_phase == Phase.Idle) return;
         float now = UnityEngine.Time.realtimeSinceStartup;
-        if ((!_local && !CoopNet.Connected) || now - _armedAt > GuestFailsafe)
+        // Abandoned only for something that HAPPENED, never because it takes long.
+        if (!_local && !CoopNet.Connected) { Finish(false, "disconnected"); return; }
+        if (_phase != Phase.WaitBattle && TacticalManager.Get() == null) { Finish(false, "the battle closed"); return; }
+        // Still at it: say so now and then, so nobody has to guess.
+        if (now - _reportedAt > 30f)
         {
-            Plugin.Logger.LogError($"[RELOAD] Catch-up abandoned in phase {_phase} ({(CoopNet.Connected ? "failsafe" : "disconnected")})");
-            Finish(false);
+            string state = WaitingFor(Replication.BoardSettled() && !TacticalManager.IsAnyActorMoving());
+            Plugin.Logger.LogInfo($"[RELOAD] {now - _armedAt:F0}s so far, phase {_phase}: {state}");
+            Report(state);
+        }
+#if COOP_DEVTOOLS
+        // Scenario "catchfail" (#115): player 3's first catch-up is abandoned.
+        if (!_local && !_retried && Peers.LocalSeat == 2 && _phase == Phase.Rounds && DebugSync.Has("catchfail"))
+        {
+            Plugin.Logger.LogWarning("[DEBUG] scenario catchfail: abandoning this catch-up");
+            Finish(false, "scenario catchfail");
             return;
         }
+#endif
         if (now < _nextStepAt) return;
         var tm = TacticalManager.Get();
         if (tm == null) return;
@@ -769,6 +1042,16 @@ internal static class GuestReload
             case Phase.Rounds:
             {
                 if (!settled) return;
+#if COOP_DEVTOOLS
+                // Scenario "slowguest" (#115): player 3's PC takes 25 s longer than the others.
+                if (!_local && Peers.LocalSeat == 2 && DebugSync.Has("slowguest") && now - _phaseAt < 25f && _lastRound < 0) return;
+                // Scenario "verylate": still loading two rounds after STOP WAITING, once (260 s, over the old 240 s limit, passed 2026-12-30).
+                if (!_local && Peers.LocalSeat == 2 && !_devLate && DebugSync.Has("verylate"))
+                {
+                    if (now - _phaseAt < 130f) return;
+                    _devLate = true;
+                }
+#endif
                 DesyncDetector.IdentifyDeployment(tm);
                 int r = tm.GetRound();
                 if (r >= _targetRound)
@@ -814,18 +1097,19 @@ internal static class GuestReload
             case Phase.Replay:
             {
                 if (!settled) return;
-                int n = 0, covers = 0, features = 0;
+                int n = 0, covers = 0, features = 0, deployers = 0;
                 foreach (var b in _buffer)
                 {
                     // setfac waits for the first snapshot pass: an abandoned
                     // transport must be moved to the host's tile while still active.
                     if (b.T == "reinfs" || b.T == DelayedOffmapSync.PendingMsg || AfterFirstPass(b)) continue;
+                    if (DiedAfterDeploying(b)) { deployers++; continue; }   // goes with the deaths after the deploys
                     if (b.T == "hcrm") { if (ReplayHalfCoverRemoval(b)) covers++; continue; }
                     if (b.T == "featrm") { if (ReplayFeatureRemoval(b)) features++; continue; }
                     try { Replay(b); n++; }
                     catch (Exception e) { Plugin.Logger.LogWarning($"[RELOAD] Journal '{b.T}' threw: {e.Message}"); }
                 }
-                Plugin.Logger.LogInfo($"[RELOAD] Replayed {n} journal entr{(n == 1 ? "y" : "ies")}, removed {covers} crushed half-cover(s) and {features} ground feature(s)");
+                Plugin.Logger.LogInfo($"[RELOAD] Replayed {n} journal entr{(n == 1 ? "y" : "ies")}, removed {covers} crushed half-cover(s) and {features} ground feature(s){(deployers > 0 ? $"; {deployers} death(s) wait for that unit's deploy" : "")}");
                 _nextStepAt = now + 2f;
                 QueueRestore();
                 Step(Phase.Snapshot, "journal replayed; hard snapshot queued");
@@ -838,23 +1122,25 @@ internal static class GuestReload
                 {
                     _lateReplayed = true;
                     int f = 0, summons = 0;
+                    _deploying.Clear();
                     foreach (var b in _buffer)
                         if (AfterFirstPass(b))
                         {
+                            _countDeploys = b.T == "skill";
                             try { RetargetGrant(b); Replay(b); f++; if (b.T == "skill") summons++; }
                             catch (Exception e) { Plugin.Logger.LogWarning($"[RELOAD] {b.T} threw: {e.Message}"); }
+                            finally { _countDeploys = false; }
                         }
                     if (f > 0) Plugin.Logger.LogInfo($"[RELOAD] Replayed {f} faction change(s) / summon(s) / debug action(s) after the first pass");
                     // A deploy spawns its minion after the skill's animation. r108:
                     // the drone landed after the final pass and stayed on its
                     // deploy tile while the host's had moved -- so the second pass
                     // waits until every replayed deploy has actually spawned
-                    // (counted in NoteSummonLanded), then places them.
-                    _summonsAwaited = summons;
+                    // (NoteSummonLanded) or ended without one, then places them.
                     if (summons > 0)
-                        Plugin.Logger.LogInfo($"[RELOAD] Waiting for {summons} summon(s) to land before the second pass");
+                        Plugin.Logger.LogInfo($"[RELOAD] Replayed {summons} deploy(s), {_deploying.Count} running, before the second pass");
                 }
-                if (_summonsAwaited > 0) return;
+                if (DeploysRunning()) return;
                 // DEATHS AGAIN, NOW THAT SUMMONS EXIST. A minion that was deployed and
                 // then died was "not on this board" when its death replayed (deaths go
                 // in pass 1, deploys after it) -- and the deploy then brought it back
@@ -888,23 +1174,39 @@ internal static class GuestReload
         }
     }
 
-    private static void Finish(bool ok)
+    // One automatic second try after an abandoned catch-up.
+    private static bool _retried;
+#if COOP_DEVTOOLS
+    internal static bool DevLeftBehind => _retried && _phase == Phase.Idle;
+    private static bool _devLate, _devStopped;
+#endif
+
+    private static void Clear()
     {
-        var tm = TacticalManager.Get();
-        int r = -1;
-        try { r = tm?.GetRound() ?? -1; } catch { }
-        float took = UnityEngine.Time.realtimeSinceStartup - _armedAt;
         _phase = Phase.Idle;
         _lateReplayed = false;
         _deathsRetried = false;
         _deathsApplied.Clear();
-        _summonsAwaited = 0;
+        _deploying.Clear();
+        _buffer.Clear();
+        _snapshot = null;
+    }
+
+    private static void Finish(bool ok, string why = null)
+    {
+        var tm = TacticalManager.Get();
+        // Still waiting for the new battle = the one on screen, if any, is the old one.
+        bool newBoard = tm != null && _phase != Phase.WaitBattle;
+        if (!ok) Plugin.Logger.LogError($"[RELOAD] Reload failed in phase {_phase} after {UnityEngine.Time.realtimeSinceStartup - _armedAt:F0}s: {why}");
+        int r = -1;
+        try { r = tm?.GetRound() ?? -1; } catch { }
+        float took = UnityEngine.Time.realtimeSinceStartup - _armedAt;
+        _phase = Phase.Idle;
         // Last of all: rolling rounds on the way here must not advance them (#36).
         if (ok && tm != null)
             foreach (var b in _buffer)
                 if (b.T == DelayedOffmapSync.PendingMsg) DelayedOffmapSync.RebuildPending(b);
-        _buffer.Clear();
-        _snapshot = null;
+        Clear();
         int fac = -1;
         try { fac = tm?.GetActiveFactionID() ?? -1; } catch { }
         if (ok) Plugin.Logger.LogWarning($"[RELOAD] Caught up in {took:F0}s: round {r} (host {_targetRound}), faction {fac} (host {_targetFaction}), dropped {_dropped} live message(s) meanwhile");
@@ -926,8 +1228,27 @@ internal static class GuestReload
             BattleSave.OnLocalCatchUpDone(ok);
             return;
         }
-        if (tm != null) SessionSync.GuestReadyAfterCatchUp();
-        CoopRunner.ShowDesyncWarning(ok ? "Battle reloaded from the host" : "Battle reload failed -- see the log");
+        // FAILED = this board is still the start of the battle: squads in spawn, orders that
+        // fit nobody else's board (#115). Tell the host, and have it bring us in once more;
+        // the others stay paused meanwhile. After a second failure play goes on.
+        if (ok) _retried = false;
+        else if (CoopNet.Connected)
+        {
+            bool again = !_retried;
+            _retried = true;
+#if COOP_DEVTOOLS
+            if (again && DebugSync.Has("noretry")) { again = false; Plugin.Logger.LogWarning("[DEBUG] scenario noretry: staying on this board, as before 5.5.8"); }
+#endif
+            CoopNet.Send(new CoopMsg { T = "reloadfail", Prm = again ? 1 : 0, Data = why });
+            if (again)
+            {
+                Plugin.Logger.LogWarning("[RELOAD] This board is not the host's -- asked for the battle once more");
+                CoopRunner.SetSyncBlocker(true, "RELOAD FAILED -- TRYING ONCE MORE");
+                return;
+            }
+        }
+        if (ok || newBoard) SessionSync.GuestReadyAfterCatchUp();
+        CoopRunner.ShowDesyncWarning(ok ? "Battle reloaded from the host" : "Battle reload failed -- press FIX DESYNC to try again");
     }
 }
 
