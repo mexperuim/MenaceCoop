@@ -1,4 +1,4 @@
-﻿# MenaceCoop v5.5.6 (MelonLoader)
+﻿# MenaceCoop v5.5.8 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
