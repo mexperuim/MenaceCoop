@@ -14,6 +14,8 @@ Everyone in the session must update.
   refused order.
 - Fixed (3-4 players): after FIX DESYNC or a rejoin the battle goes on only when every
   player being reloaded is in.
+- Fixed: a player who drops and rejoins always gets their own squads and place back.
+- Fixed: after STOP WAITING the turn no longer goes to the player who is still loading.
 - Fixed: two players pressing FIX DESYNC at the same time could leave one paused for good.
 - Fixed: a failed reload is tried once more by itself, and a slow PC is no longer given up
   on after a fixed time.

@@ -163,6 +163,24 @@ internal static class TurnControl
         catch { return false; }
     }
 
+    // Is there a squad on the board that belongs to a player who is in the battle?
+    private static bool SomeoneElseHasSquads(TacticalManager tm)
+    {
+        try
+        {
+            var actors = tm.GetPlayerFaction()?.GetActors();
+            for (int i = 0; actors != null && i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a == null || a.IsDying() || !Ownership.IsKnownPlayerUnit(a)) continue;
+                int seat = Ownership.OwnerOf(a);
+                if (seat == Peers.LocalSeat || (Peers.IsConnected(seat) && !GuestReload.StillLoading(seat))) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
     private static bool HolderMidActivation(TacticalManager tm)
     {
         try
@@ -297,13 +315,16 @@ internal static class TurnControl
         {
             int next = NextWithUnits(tm);
             if (next >= 0) { PassControl("holder has no units left", next); return; }
-            // Only squads of a player who is still loading are left: the round waits for
-            // them, and everybody is told that, not that somebody is acting.
-            if (!GuestReload.StillLoading(_holder))
+            // Only squads of a player who is still loading are left (run 2026-12-30: the
+            // table waited three minutes for them AFTER "STOP WAITING"). A person decided
+            // to play on without them, so their squads sit this round out. If nobody else
+            // has a squad on the board there is nothing to play on with: wait for them.
+            if (!Replication.SyncPauseActive)
                 foreach (int seat in Rotation())
                     if (GuestReload.StillLoading(seat) && Peers.IsConnected(seat) && HasUnitsLeft(tm, seat))
                     {
-                        PassControl("only a player who is still loading has units left", seat);
+                        if (SomeoneElseHasSquads(tm)) Replication.SitOutRound(tm, seat);
+                        else if (_holder != seat) PassControl("only the player who is still loading has squads", seat);
                         return;
                     }
         }

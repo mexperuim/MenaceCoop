@@ -2668,6 +2668,49 @@ internal static class Replication
         Plugin.Logger.LogInfo($"[SYNC] Ran turn end for partner's '{DesyncDetector.TemplateNameOf(actor)}' ({why})");
     }
 
+    // HOST: the squads of a player who is still loading after STOP WAITING sit this round
+    // out. Sent as the same turn-done a skip sends, so every PC ends the same squads.
+    internal static void SitOutRound(TacticalManager tm, int seat)
+    {
+        if (CoopNet.Mode != CoopMode.Host) return;
+        var actors = tm.GetPlayerFaction()?.GetActors();
+        if (actors == null) return;
+        var todo = new System.Collections.Generic.List<Actor>();
+        for (int i = 0; i < actors.Count; i++)
+        {
+            var a = actors[i];
+            if (a == null || a.IsDying() || a.IsTurnDone()) continue;
+            if (Ownership.IsKnownPlayerUnit(a) && Ownership.OwnerOf(a) == seat) todo.Add(a);
+        }
+        foreach (var a in todo)
+        {
+            try
+            {
+                int seed = NewSeed();
+                ApplyingRemote = true;
+                try
+                {
+                    Reseed(seed);
+                    a.SetTurnDone(true);
+                    a.MarkAsHasActed();
+                    EnsureTurnEnded(a, "still loading");
+                }
+                finally { ApplyingRemote = false; }
+                NotePartnerTurnEnded();
+
+                int ax = -1, ay = -1, ap = 0;
+                var tile = a.GetLastTile();
+                if (tile != null) { var pos = tile.GetTilePos(); ax = pos.x; ay = pos.y; }
+                try { ap = a.GetActionPoints(); } catch { }
+                var msg = new CoopMsg { T = "done", Seed = seed, AX = ax, AY = ay, Prm = 1, MoveAction = ap };
+                StampIds(msg, a, isOrder: false);
+                CoopNet.Send(msg);
+                Plugin.Logger.LogInfo($"[TURN] '{DesyncDetector.TemplateNameOf(a)}' sits round {CurrentRound()} out: Player {seat + 1} is still loading (done={a.IsTurnDone()})");
+            }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[TURN] ending the turn of a loading player's squad failed: {e.GetType().Name}: {e.Message}"); }
+        }
+    }
+
     // The host's battle is OVER (its result screen is up). The guest's battle is
     // still standing, and with the host no longer relaying AI orders the guest
     // waits forever on enemies that will never act -- logging "Still on faction 7
