@@ -72,7 +72,17 @@ internal static class TurnControl
         }
     }
 
-    internal static bool IsMyTurn => !Active || _holder == Peers.LocalSeat;
+    internal static bool IsMyTurn => !Active || (_holder == Peers.LocalSeat && !SelfLoading);
+
+    // This PC is still building the battle (rejoin, FIX DESYNC): what it shows is not the
+    // battle yet, so nobody can act here, whoever the host says is next.
+    private static bool SelfLoading => CoopNet.Mode == CoopMode.Guest && GuestReload.GuestCatchingUp;
+
+    // The holder is still loading and nobody else has a squad left to move. The host
+    // knows; clients are told with every "ctrl".
+    private static bool _holderLoading;
+    private const string LoadingTag = "loading";
+    private static bool HolderLoading => CoopNet.Mode == CoopMode.Host ? GuestReload.StillLoading(_holder) : _holderLoading;
     internal static int Holder => _holder;
 
     internal static string StatusText
@@ -82,13 +92,15 @@ internal static class TurnControl
             if (!Active) return null;
             // The holder's display name, or "PLAYER n" when they set none.
             string who = Peers.NameOf(_holder).ToUpperInvariant();
+            if (SelfLoading) return "LOADING THE BATTLE  --  PLEASE WAIT";
+            if (HolderLoading) return $"{who} IS STILL LOADING  --  PLEASE WAIT";
             return IsMyTurn ? $"YOUR TURN  --  {who}" : $"{who} IS ACTING  --  PLEASE WAIT";
         }
     }
 
     internal static void Reset()
     {
-        _holder = Peers.HostSeat; _lastRound = -1; _controlHeldSince = 0f;
+        _holder = Peers.HostSeat; _holderLoading = false; _lastRound = -1; _controlHeldSince = 0f;
         _passRequestedAt = -1f; _passRetries = 0; _lastBeat = 0f;
     }
 
@@ -146,7 +158,8 @@ internal static class TurnControl
     internal static bool HolderCanStillAct(TacticalManager tm)
     {
         if (!Enabled || !CoopNet.Connected || tm == null) return false;
-        try { return HasUnitsLeftFor(tm, _holder); }
+        // Still loading: they have squads to move, just not yet. Not a locked board.
+        try { return HasUnitsLeftFor(tm, _holder) || (HolderLoading && HasUnitsLeft(tm, _holder)); }
         catch { return false; }
     }
 
@@ -176,6 +189,10 @@ internal static class TurnControl
         if (!mine && CoopNet.Connected && !SessionSync.PartnerBattleConfirmed && !Peers.IsReady(seat)) return false;
         // v5: a player who has left holds no turn (their squads wait for a rejoin).
         if (!mine && !Peers.IsConnected(seat)) return false;
+        // STILL LOADING AFTER "STOP WAITING" (run 2026-12-30): they were given the turn
+        // like anybody else, and the whole table read "X IS ACTING" for three minutes
+        // while X looked at a half-built board. The others go first.
+        if (!mine && GuestReload.StillLoading(seat)) return false;
 
         return HasUnitsLeft(tm, seat);
     }
@@ -273,13 +290,22 @@ internal static class TurnControl
         if (beatNow - _lastBeat >= BeatEvery)
         {
             _lastBeat = beatNow;
-            CoopNet.Send(new CoopMsg { T = "ctrl", Prm = _holder + 1, Data = BeatTag });
+            CoopNet.Send(new CoopMsg { T = "ctrl", Prm = _holder + 1, Data = BeatTag, SkillId = HolderLoading ? LoadingTag : null });
         }
 
         if (!HasUnitsLeftFor(tm, _holder))
         {
             int next = NextWithUnits(tm);
             if (next >= 0) { PassControl("holder has no units left", next); return; }
+            // Only squads of a player who is still loading are left: the round waits for
+            // them, and everybody is told that, not that somebody is acting.
+            if (!GuestReload.StillLoading(_holder))
+                foreach (int seat in Rotation())
+                    if (GuestReload.StillLoading(seat) && Peers.IsConnected(seat) && HasUnitsLeft(tm, seat))
+                    {
+                        PassControl("only a player who is still loading has units left", seat);
+                        return;
+                    }
         }
 
         // NO TIMER DECIDES WHOSE TURN IT IS.
@@ -461,7 +487,7 @@ internal static class TurnControl
     private static void Broadcast()
     {
         _lastBeat = UnityEngine.Time.realtimeSinceStartup;
-        CoopNet.Send(new CoopMsg { T = "ctrl", Prm = _holder + 1 });
+        CoopNet.Send(new CoopMsg { T = "ctrl", Prm = _holder + 1, SkillId = HolderLoading ? LoadingTag : null });
     }
 
     // Marks a repeat. A repeat is NOT the answer to a pass request: it may have
@@ -477,6 +503,7 @@ internal static class TurnControl
         // re-broadcast the host sends when the two sides disagreed.
         if (!beat) _passRequestedAt = -1f;
         if (now < 0 || now >= Peers.MaxSeats) { Plugin.Logger.LogWarning($"[TURN] ctrl names impossible player {m.Prm}; ignored"); return; }
+        _holderLoading = m.SkillId == LoadingTag;
         if (now == _holder) return;
         int was = _holder;
         _holder = now;

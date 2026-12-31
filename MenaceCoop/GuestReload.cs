@@ -408,6 +408,9 @@ internal static class GuestReload
     // here their board is older than ours, so they are brought in properly then.
     private static readonly HashSet<int> _late = new();
 
+    // HOST: play went on without this player, who is still loading.
+    internal static bool StillLoading(int seat) => _late.Contains(seat);
+
     internal static void StopWaiting()
     {
         if (LocalCatchingUp) { Finish(false, "STOP WAITING pressed"); return; }
