@@ -1410,7 +1410,7 @@ internal static class DesyncDetector
         if (notifyPartner) CoopNet.Send(new CoopMsg { T = "spause", Data = why });
     }
 
-    internal static void EndSyncPause(string why)
+    internal static void EndSyncPause(string why, bool quiet = false)
     {
         if (!Replication.SyncPauseActive) return;
         Replication.SyncPauseActive = false;
@@ -1418,7 +1418,7 @@ internal static class DesyncDetector
         _hostMustPush = false;
         CoopRunner.SetSyncBlocker(false);
         Plugin.Logger.LogInfo($"[DESYNC] Sync pause ended: {why}");
-        CoopRunner.ShowDesyncWarning("Resync complete -- game resumed");
+        if (!quiet) CoopRunner.ShowDesyncWarning("Resync complete -- game resumed");
     }
 
     // Back-compat entry point (panel button / escalation): now always the full

@@ -115,14 +115,15 @@ function Wait-RigPlaces([int]$Need = 2, [int]$Minutes = 60) {
         else { $why = Get-UserReason }
         if ($why) { $until = (Get-Date).AddMinutes($Minutes) }
         else {
-            $playing = @(Get-UserPlaying).Count -gt 0      # the same limits as Wait-BesideUser, for all our rigs at once
-            $others = @(Get-Process Menace -ErrorAction SilentlyContinue | Where-Object { $_.Path -notmatch '\\common\\MenaceM[1-4]\\Menace\.exe$' })
-            # Beside the user's game a low-graphics pair takes 6-8 GB; Watch-YieldToMain still closes it under 2 GB free.
-            $want = $(if ($playing -and $Need -eq 2) { 11264 } else { $(if ($playing) { 9216 } else { 7168 }) + 4096 * ($Need - 1) }); $free = Get-GpuFree
-            if ($others.Count + $Need -gt $(if ($playing) { 3 } else { 4 })) { $why = "no $Need places, running: " + (($others | ForEach-Object { if ($_.Path) { Split-Path (Split-Path $_.Path) -Leaf } else { "Menace" } }) -join ', ') }
-            elseif ($free -lt $want) { $why = "$free of $want MB graphics memory free" }
-            else { return }
-            if ((Get-Date) -gt $until) { throw "NOT STARTED: after $Minutes minutes, $why" }
+            # One place in the shared line for all our rigs. Waiting outside it for several free places at
+            # once never ended while one-rig jobs kept taking them (2026-12-30).
+            $slot = Join-SlotQueue -Mod Coop -Rig @(1..$Need | ForEach-Object { Get-RigPath $_ }) -Graphics low
+            Wait-Slot $slot -Minutes $Minutes
+            $why = Get-Yield
+            if (-not $why) { $why = Get-UserReason }
+            if (-not $why) { return }
+            Leave-SlotQueue $slot      # the user came first meanwhile: give the places back and look again
+            continue
         }
         $kind = $why -replace '\d+', '#'
         if ($kind -ne $said) { $said = $kind; Write-Host "$(Get-Date -Format HH:mm:ss) waiting: $why" }

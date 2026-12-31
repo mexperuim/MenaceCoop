@@ -366,6 +366,45 @@ internal static class DebugSync
     // "rejoinmany" (user 2026-10-04): the same client drops and rejoins at rounds
     // 3, 5 and 7 -- each only after the previous catch-up has fully finished.
     private static int _rejoinCount;
+    private static int _fixStep;
+    private static float _fixAt;
+
+#if COOP_DEVTOOLS
+    // Do our patches on very short game functions keep their early exits? Every harness
+    // battle, host, from round 2: the exits are asked for directly.
+    private static IntPtr _hookBattle;
+    private static bool _hookTick, _hookDead;
+    private static float _hookNext;
+    private static void HookSelfTest(Il2CppMenace.Tactical.TacticalManager tm)
+    {
+        if (_hookBattle != tm.Pointer) { _hookBattle = tm.Pointer; _hookTick = _hookDead = false; }
+        if ((_hookTick && _hookDead) || Time.realtimeSinceStartup < _hookNext || Replication.SyncPauseActive) return;
+        _hookNext = Time.realtimeSinceStartup + 5f;
+        try
+        {
+            if (tm.GetRound() < 2) return;
+            var f = tm.GetFaction(1);
+            if (!_hookTick && f?.GetActors() is { Count: > 0 } live)
+            {
+                _hookTick = true;
+                int natural = DelayedOffmapSync.DevUpdates;
+                tm.GetDelayedOffmapAbilities().OnTurnEnd(live[0], false);
+                int extra = DelayedOffmapSync.DevUpdates - natural;
+                Plugin.Logger.LogWarning($"[DEBUG] hook test OnTurnEnd(not active): {extra} update(s), must be 0 (real turn ends so far: {natural}) -> {(extra == 0 ? "OK" : "DAMAGED")}");
+            }
+            var facs = tm.GetFactions();
+            for (int i = 0; !_hookDead && facs != null && i < facs.Count; i++)
+            {
+                var dead = facs[i]?.GetDeadActors();
+                if (dead == null || dead.Count == 0) continue;
+                _hookDead = true;
+                bool sel = dead[0].IsSelectableByPlayer();
+                Plugin.Logger.LogWarning($"[DEBUG] hook test IsSelectableByPlayer(dead, faction {i}): {sel} -> {(sel ? "DAMAGED" : "OK")}; SetDirection called for a non-unit {FacingSync.DevNotAUnit} time(s)");
+            }
+        }
+        catch (Exception e) { _hookTick = _hookDead = true; Plugin.Logger.LogWarning("[DEBUG] hook test threw: " + e.Message); }
+    }
+#endif
 
     private static void GuestRejoin(TacticalManager tm)
     {
@@ -383,6 +422,14 @@ internal static class DebugSync
             if (GuestReload.GuestCatchingUp) return;   // never drop mid catch-up
             // "rejoinlate": round 8, after units have died (#66 death replay).
             try { if (tm.GetRound() < rounds[_rejoinCount]) return; } catch { return; }
+            // "rejoin,midturn" (#115): in the middle of our own turn, a squad has moved but is not done.
+            if (Has("midturn"))
+            {
+                if (!TurnControl.IsMyTurn || Replication.SyncPauseActive || TacticalManager.IsAnyActorMoving()) return;
+                var a = tm.GetActiveActor();
+                if (a == null || !Ownership.IsKnownPlayerUnit(a) || !a.HasActed() || a.IsTurnDone()) return;
+                Plugin.Logger.LogWarning("[DEBUG] scenario rejoin,midturn: dropping in the middle of our own turn");
+            }
             _rejoinCount++;
             Plugin.Logger.LogWarning($"[DEBUG] scenario rejoin: drop {_rejoinCount} of {rounds.Length}");
             _rejoinStep = 1;
@@ -1382,11 +1429,47 @@ internal static class DebugSync
         if (LocalOn && Has("wreck") && tm != null && CoopNet.Connected) WreckScenario(tm);
         if (LocalOn && Has("queen") && tm != null && CoopNet.Connected) QueenScenario(tm);
         if (LocalOn && Has("rout") && tm != null && CoopNet.Connected && CoopNet.Mode == CoopMode.Host) RoutScenario(tm);
+#if COOP_DEVTOOLS
+        if (LocalOn && tm != null && CoopNet.Connected && CoopNet.Mode == CoopMode.Host) HookSelfTest(tm);
+#endif
         if (!LocalOn || tm == null || !CoopNet.Connected) return;
         if (_battle != tm.Pointer) { _battle = tm.Pointer; _hostStep = 0; _nextTry = 0; }
         float now = Time.realtimeSinceStartup;
         if (now < _nextTry) return;
         try { if (tm.GetRound() < 2) return; } catch { return; }
+        // "reload,slowguest" (#115): FIX DESYNC while player 2 has the turn and can still act, so
+        // player 2 is back first and may move while player 3 is still loading. Not on our own turn,
+        // so before the gate below.
+        if (CoopNet.Mode == CoopMode.Host && Has("reload") && Has("slowguest"))
+        {
+            if (_hostStep != 0 || tm.GetRound() < 3 || Replication.SyncPauseActive) return;
+            if (TurnControl.Holder != 1 || !TurnControl.HolderCanStillAct(tm)) return;
+            _hostStep = 1;
+            Plugin.Logger.LogInfo("[DEBUG] scenario reload,slowguest: FIX DESYNC on player 2's turn");
+            GuestReload.Start("harness scenario");
+            return;
+        }
+        if (CoopNet.Mode == CoopMode.Guest && _fixStep == 0)
+        {
+            // "fixboth" (#115): both clients press FIX DESYNC at the same moment.
+            bool both = Has("fixboth") && tm.GetRound() >= 3 && TurnControl.Holder == 0
+                        && !Replication.SyncPauseActive && !GuestReload.GuestCatchingUp;
+#if COOP_DEVTOOLS
+            // "fixafter": player 3, left in spawn by "catchfail,noretry", presses it 20 s later.
+            if (Has("fixafter") && Peers.LocalSeat == 2 && GuestReload.DevLeftBehind && !Replication.SyncPauseActive)
+            {
+                if (_fixAt == 0) _fixAt = now + 20f;
+                both = now >= _fixAt;
+            }
+#endif
+            if (both)
+            {
+                _fixStep = 1;
+                Plugin.Logger.LogWarning("[DEBUG] scenario: this player presses FIX DESYNC");
+                CoopRunner.FixDesyncPressed();
+                return;
+            }
+        }
         if (!OurPlayerPhase(tm)) return;
 
         if (CoopNet.Mode == CoopMode.Host) HostSteps(tm, now);

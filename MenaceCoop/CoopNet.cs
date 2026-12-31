@@ -125,7 +125,7 @@ internal static class CoopNet
     internal static CoopMode Mode = CoopMode.Off;
     internal static TransportKind Transport = TransportKind.Tcp;
     internal static readonly ConcurrentQueue<CoopMsg> Incoming = new();
-    private static readonly ConcurrentQueue<CoopMsg> Outgoing = new();
+    internal static readonly ConcurrentQueue<CoopMsg> Outgoing = new();
 
     private static TcpListener _listener;
     private static TcpClient _client;

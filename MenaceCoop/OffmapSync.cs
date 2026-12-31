@@ -729,8 +729,15 @@ internal static class DelayedOffmapSync
 
     internal static void EndRoundStart() => _inRoundStart = false;
 
+#if COOP_DEVTOOLS
+    internal static int DevUpdates;
+#endif
+
     internal static bool BeforeUpdate()
     {
+#if COOP_DEVTOOLS
+        DevUpdates++;
+#endif
         _updBefore = null;
         if (!CoopNet.Connected || Il2CppMenace.Tactical.TacticalManager.Get() == null) return true;
         string s = Describe();

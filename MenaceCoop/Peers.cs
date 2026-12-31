@@ -299,6 +299,8 @@ internal static class Peers
                         Plugin.Logger.LogWarning($"[PEER] '{m.T}' from link {m.ViaLink} before its seat was assigned");
                 }
                 else m.From = link.Seat;
+                // Log pieces: limited per player, and passed on, by SharedLog itself.
+                if (m.T == SharedLog.MsgType) { if (link != null) SharedLog.HandleOnHost(link.Seat, m); return false; }
             }
             Relay.MaybeForward(m);
             if (m.To > 0) return false;           // client-to-client: forwarded, not ours
@@ -313,6 +315,7 @@ internal static class Peers
         }
         if (m.From == LocalSeat && m.From > 0 && _fromWarnings++ < 20)
             Plugin.Logger.LogWarning($"[PEER] '{m.T}' came back to us (From = our seat {LocalSeat})");
+        if (m.T == SharedLog.MsgType) { SharedLog.HandleOnClient(m); return false; }
         return true;
     }
 }

@@ -45,6 +45,15 @@ internal static class FacingSync
         if (!CoopNet.Connected || Replication.ApplyingRemote || __instance == null) return;
         try
         {
+            // The game shares this 7-byte body with Skill.SetUses, so this also runs with a
+            // SKILL as __instance. Ask what the object really is before reading it as a unit.
+            if (__instance.TryCast<Actor>() == null)
+            {
+#if COOP_DEVTOOLS
+                DevNotAUnit++;
+#endif
+                return;
+            }
             // Mid-walk the path turns the unit every step; the move-done send
             // carries the result.
             if (TacticalManager.Get() == null || __instance.IsMoving() || !Mine(__instance)) return;
@@ -52,6 +61,10 @@ internal static class FacingSync
         }
         catch { }
     }
+
+#if COOP_DEVTOOLS
+    internal static int DevNotAUnit;
+#endif
 
     private static void Send(Actor a)
     {

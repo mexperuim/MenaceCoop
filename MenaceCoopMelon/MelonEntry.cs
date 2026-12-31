@@ -79,12 +79,14 @@ public class Plugin : MelonMod
     internal static MelonPreferences_Entry<string> InstallId;
     internal static MelonPreferences_Entry<int> MaxPlayers;
     internal static MelonPreferences_Entry<bool> AllowDifferentModVersions;
+    internal static MelonPreferences_Entry<string> ShareLog;
     internal static MelonPreferences_Entry<bool> ShareCursor;
     internal static MelonPreferences_Entry<bool> ShareLine;
     internal static MelonPreferences_Entry<bool> ShowPartnerCursor;
     internal static MelonPreferences_Entry<bool> ShowPartnerLine;
     internal static MelonPreferences_Entry<bool> ShowOwnerLabels;
     internal static MelonPreferences_Entry<bool> SelfTestLoopMissions;
+    internal static MelonPreferences_Entry<bool> SharedLogTest;
     internal static MelonPreferences_Entry<bool> SteamLobbyProbe;
     // Dev builds only (read by NetLag): simulated network delay on received messages.
     internal static MelonPreferences_Entry<int> SimLatencyMs, SimJitterMs;
@@ -197,6 +199,8 @@ public class Plugin : MelonMod
             "AUTO COMBAT: the mod fights YOUR squads for you -- advance to cover, shoot the toughest target in range, use support skills, end the turn. It only ever controls your own units, so you and your partner can each choose independently. Take over at any time: any click or key press pauses it briefly. Basic tactics, not a clever general.");
         AllowDifferentModVersions = net.CreateEntry("AllowDifferentModVersions", false, "AllowDifferentModVersions",
             "Connect even when the other player has a different version of this mod. Off: the connection is refused and both players are told who must update. On: you connect with a red warning, and the two of you can get different maps. Both players need it on. It does not cover different versions of the game itself.");
+        ShareLog = net.CreateEntry("ShareLog", "ask", "ShareLog",
+            "While connected, send this game's co-op log to the other players in the session, so one bug report covers every PC. Passwords, IP addresses, Steam IDs, the Windows user name and the PC's name are masked before anything is sent. ask: the game asks once (default; nothing is sent before a yes). yes / no: your choice.");
         LockGameSpeed = main.CreateEntry("LockGameSpeed", true, "LockGameSpeed",
             "Force normal (1x) movement/animation speed while connected. Speeding up changes animation and event timing, so reaction fire and interrupts resolve at different moments on each machine -- a known desync source.");
         StallRecoverySeconds = main.CreateEntry("StallRecoverySeconds", 180f, "StallRecoverySeconds",
@@ -257,6 +261,8 @@ public class Plugin : MelonMod
             "Developer only. Hold every message received from the other players this many milliseconds before acting on it, to test a slow connection on one machine. Both sides delay, so a round trip costs about twice this. 0 = off.");
         SimJitterMs = dev.CreateEntry("SimJitterMs", 0, "SimJitterMs",
             "Developer only. Add up to this many milliseconds of random extra delay per message on top of SimLatencyMs (arrival order is kept, as on a real connection). 0 = off.");
+        SharedLogTest = dev.CreateEntry("SharedLogTest", false, "SharedLogTest",
+            "Developer only. Tests the shared logs: a line of made-up private details, a flood, and a bug report.");
         SteamLobbyProbe = dev.CreateEntry("SteamLobbyProbe", false, "SteamLobbyProbe",
             "Developer only. At the title screen, open a Steam lobby by itself, log what Steam answers (lobby id, members, callbacks), then close it again.");
         SteamSelfTest = dev.CreateEntry("SteamSelfTest", false, "SteamSelfTest",
@@ -462,10 +468,12 @@ internal sealed class LogShim
 {
     private readonly MelonLogger.Instance _log;
     public LogShim(MelonLogger.Instance log) { _log = log; }
-    public void LogInfo(object msg) => _log.Msg(msg?.ToString());
-    public void LogMessage(object msg) => _log.Msg(msg?.ToString());
-    public void LogDebug(object msg) => _log.Msg(msg?.ToString());
-    public void LogWarning(object msg) => _log.Warning(msg?.ToString());
-    public void LogError(object msg) => _log.Error(msg?.ToString());
-    public void LogFatal(object msg) => _log.Error(msg?.ToString());
+    public void LogInfo(object msg) => Info(msg?.ToString());
+    public void LogMessage(object msg) => Info(msg?.ToString());
+    public void LogDebug(object msg) => Info(msg?.ToString());
+    public void LogWarning(object msg) { string s = msg?.ToString(); _log.Warning(s); SharedLog.Line("[WARNING] ", s); }
+    public void LogError(object msg) => Error(msg?.ToString());
+    public void LogFatal(object msg) => Error(msg?.ToString());
+    private void Info(string s) { _log.Msg(s); SharedLog.Line("", s); }
+    private void Error(string s) { _log.Error(s); SharedLog.Line("[ERROR] ", s); }
 }

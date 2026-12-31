@@ -18,7 +18,7 @@ internal static class Relay
     {
         "hello", "seat", "players", "pname", "ping", "auth1", "auth2",
         "passreq",                                  // the host decides the turn
-        "catchreq", "reqreload",                    // guest reload protocol
+        "catchreq", "reqreload", "reloadfail", "reloadstate",   // guest reload protocol
         "reqsync", "reqhard", "hash", "hashrows", "hashok", "spdone",   // desync checks are host <-> each client
         "ready", "prepready", "synced", "trust",    // per-client readiness
         "syncfail", "entryfail",                    // per-client failure reports

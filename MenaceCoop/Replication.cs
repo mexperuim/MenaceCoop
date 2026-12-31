@@ -369,7 +369,7 @@ internal static class Replication
         if (UnityEngine.Time.realtimeSinceStartup - _lastMuteLogAt > 2f)
         {
             _lastMuteLogAt = UnityEngine.Time.realtimeSinceStartup;
-            Plugin.Logger.LogWarning($"[NET] Order NOT broadcast -- {why}");
+            Plugin.Logger.LogWarning($"[NET] Order NOT broadcast -- {why} (control: Player {TurnControl.Holder + 1})");
         }
         return false;
     }
@@ -3571,7 +3571,8 @@ internal static class Replication
                 CoopNet.Status = Ownership.Active
                     ? $"Weapons free! You command {Ownership.LocalCount} of {Ownership.TotalCount} squads"
                     : "Partner is in the battle -- weapons free!";
-                CoopRunner.SetSyncBlocker(false);
+                // Host: still paused for the next player? Then the notice stays up.
+                if (CoopNet.Mode != CoopMode.Host || !SyncPauseActive) CoopRunner.SetSyncBlocker(false);
                 break;
 
             case "passreq":
@@ -5225,17 +5226,12 @@ internal static class ReplicationPatches
     // refused -- ending the unit here and nowhere else. Gate it like the rest.
     [HarmonyPatch(typeof(Actor), nameof(Actor.SkipTurn))]
     [HarmonyPrefix]
-    private static bool HoldSkipWhenBlocked()
+    private static bool HoldSkipWhenBlocked(Actor __instance)
     {
         if (!Replication.ActionBlockedByLock()) return true;
-        if (UnityEngine.Time.realtimeSinceStartup - _lastSkipHoldLogAt > 2f)
-        {
-            _lastSkipHoldLogAt = UnityEngine.Time.realtimeSinceStartup;
-            Plugin.Logger.LogInfo("[TURN] Skip held -- cannot act right now (see status)");
-        }
+        TurnTrace.Refused("end turn (skip)", __instance);
         return false;
     }
-    private static float _lastSkipHoldLogAt;
 
     [HarmonyPatch(typeof(Actor), nameof(Actor.SkipTurn))]
     [HarmonyPrefix]
@@ -5745,6 +5741,7 @@ internal static class ReplicationPatches
         if (HostIsHolding())
         {
             CoopNet.Status = "HOLD FIRE -- wait for your partner to finish loading in";
+            TurnTrace.Refused(what, null);
             return true;
         }
         return false;
@@ -5777,7 +5774,7 @@ internal static class ReplicationPatches
         // refuses -- so the perk attack never played on the screens that held it.
         // The hold exists to stop a player's CLICK; let the engine's own reaction run.
         if (Replication.IsEngineReaction(_parameters)) return true;
-        if (Replication.ActionBlockedByLock()) return false;
+        if (Replication.ActionBlockedByLock()) { TurnTrace.Refused("skill", __instance?.GetActor()); return false; }
 
         // Decide "is this a player order" from the ACTOR, matching the broadcast
         // gate (law 7 -- the two must never disagree). Flags were the wrong test:
@@ -5798,6 +5795,7 @@ internal static class ReplicationPatches
         if (playerOrder && Replication.AiFireInFlight() && !Replication.ApplyingRemote)
         {
             CoopNet.Status = "Hold on -- enemy fire is still resolving";
+            TurnTrace.Refused("skill", __instance?.GetActor());
             return false;
         }
         return true;
@@ -5858,7 +5856,9 @@ internal static class ReplicationPatches
             if (Ownership.Active && !Ownership.IsKnownPlayerUnit(a)) return HeldByEnemyFire(a);
         }
         catch { }
-        return Replication.ActionBlockedByLock() || HeldByEnemyFire(a);
+        if (!Replication.ActionBlockedByLock() && !HeldByEnemyFire(a)) return false;
+        TurnTrace.Refused("move", a);
+        return true;
     }
 
     [HarmonyPatch(typeof(TacticalState), nameof(TacticalState.EndTurn))]
@@ -5890,6 +5890,7 @@ internal static class ReplicationPatches
         if (CoopNet.Mode == CoopMode.Guest && CoopNet.Connected && Ownership.Active)
         {
             CoopNet.Status = "Only the host can end the whole turn";
+            TurnTrace.Refused("end turn (all)", null);
             return false;
         }
         return true;

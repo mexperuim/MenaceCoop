@@ -39,6 +39,11 @@ param(
     # messages this long (+ up to -JitterMs random). Round trip ~ 2x LatencyMs.
     [int]$LatencyMs = 0,
     [int]$JitterMs = 0,
+    # Shared logs (SharedLog.cs): yes | no | ask for all rigs; -ShareLogM3 differs on M3.
+    # -SharedLogTest adds made-up private details, a flood and a bug report.
+    [ValidateSet("yes", "no", "ask")][string]$ShareLog = "yes",
+    [ValidateSet("", "yes", "no", "ask")][string]$ShareLogM3 = "",
+    [switch]$SharedLogTest,
     # Which testsave\<name>.save the harness starts from (copied into the
     # rigs' UserData as coop_test.save): coop_start or coop_mid, made on the current
     # game version. Anything older (building_test, pirate_test, alien_test) needs -OldSave.
@@ -49,7 +54,7 @@ param(
     [ValidateRange(2, 4)][int]$Players = 2,
     # DebugSync harness scenario: all | vip | none ("none" = clean mission, for
     # AutoCombat capture tests -- the injected enemy changes the fight).
-    [ValidatePattern("^(none|revive|structure|reload|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg)(,(revive|structure|reload|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg))*$")][string]$Scenario = "none",
+    [ValidatePattern("^(none|verylate|loadfail|stopwait|revive|structure|reload|slowguest|midturn|catchfail|noretry|fixboth|fixafter|oldhold|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg)(,(verylate|loadfail|stopwait|revive|structure|reload|slowguest|midturn|catchfail|noretry|fixboth|fixafter|oldhold|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg))*$")][string]$Scenario = "none",
     # Sized for this machine: three 1920x1080 monitors, 1040px of working height
     # each. 1600x900 leaves room for the title bar and to grab the window, and is
     # meant to be dragged onto a monitor of its own rather than tiled beside the
@@ -184,6 +189,7 @@ function Set-CoopPrefs($install, $mode, $name) {
         # Direct IP needs a session password (CoopAuth.cs). Rig-only test value;
         # -GuestPassword gives the guest a different one to test the refusal.
         "SessionPassword = `"$(if ($mode -eq 'Guest' -and $GuestPassword) { $GuestPassword } else { 'rig-test-password' })`""
+        "ShareLog = `"$(if ($ShareLogM3 -and $install -eq $g2) { $ShareLogM3 } else { $ShareLog })`""
         ""
         "[MenaceCoop_Dev]"
         "SelfTestTrace = true"
@@ -204,6 +210,7 @@ function Set-CoopPrefs($install, $mode, $name) {
         "SelfTestMaxRounds = $MaxRounds"
         "SelfTestPlayers = $Players"
         "SelfTestLoopMissions = $(if ($Loop) { 'true' } else { 'false' })"
+        "SharedLogTest = $(if ($SharedLogTest) { 'true' } else { 'false' })"
         "SimLatencyMs = $LatencyMs"
         "SimJitterMs = $JitterMs"
         ""

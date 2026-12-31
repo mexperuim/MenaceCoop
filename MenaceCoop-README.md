@@ -5,6 +5,22 @@ the others join; the squads are split between you and you fight each mission tog
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
 
+## What's new in v5.5.8
+Everyone in the session must update.
+- Added: shared logs. With your permission each game sends its co-op log to the other
+  players, so one bug report covers every PC. Private details are masked first.
+- Added: **SAVE BUG REPORT** in the Co-op panel puts those logs into one zip file.
+- Added: the log now records whose turn each PC thinks it is, every resync and every
+  refused order.
+- Fixed (3-4 players): after FIX DESYNC or a rejoin the battle goes on only when every
+  player being reloaded is in.
+- Fixed: two players pressing FIX DESYNC at the same time could leave one paused for good.
+- Fixed: a failed reload is tried once more by itself, and a slow PC is no longer given up
+  on after a fixed time.
+- Fixed: FIX DESYNC also works when the players' maps differ.
+- Changed: in-game settings menus no longer list the developer settings, the install id
+  and the settings version.
+
 ## What's new in v5.5.6
 Tested on MENACE v0.8.2. **Everyone in the session must update:** players on different mod versions are refused.
 - Fixed: when the battle ended for one player a few seconds before the other, late shots and moves could still play on the finished battle and open the game's red error window. They are now ignored for both players.
@@ -270,6 +286,15 @@ save automatically.
 
 ## Reporting a problem
 
-Attach **`MelonLoader\Latest.log` from BOTH players' games** -- the two logs side by
-side are the most useful thing you can send. Note which skill or ship ability was used
-if the problem followed one.
+Open the Co-op panel and press **SAVE BUG REPORT** (LOGS AND BUG REPORTS). It makes one
+`bug-report-<time>.zip` in `UserData\MenaceCoop_Logs\` with your log and the logs the
+other players share. Attach that file, and say who was acting and what each player saw.
+
+**Shared logs.** The first time you play with others the mod asks whether to share your
+co-op log with the players in that session. Nothing is sent until you choose, and you can
+change it any time in the same part of the panel. Passwords, IP addresses, Steam IDs,
+e-mail addresses, your Windows user name and your PC's name are masked before anything is
+sent. Player names are not masked. The log goes only to the games in your session.
+
+If somebody does not share, attach **`MelonLoader\Latest.log`** from their PC too. That
+file is not masked.
