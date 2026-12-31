@@ -983,10 +983,10 @@ internal static class GuestReload
 #if COOP_DEVTOOLS
                 // Scenario "slowguest" (#115): player 3's PC takes 25 s longer than the others.
                 if (!_local && Peers.LocalSeat == 2 && DebugSync.Has("slowguest") && now - _phaseAt < 25f && _lastRound < 0) return;
-                // Scenario "verylate": slower than the old 240 s limit, once.
+                // Scenario "verylate": still loading two rounds after STOP WAITING, once (260 s, over the old 240 s limit, passed 2026-12-30).
                 if (!_local && Peers.LocalSeat == 2 && !_devLate && DebugSync.Has("verylate"))
                 {
-                    if (now - _phaseAt < 260f) return;
+                    if (now - _phaseAt < 130f) return;
                     _devLate = true;
                 }
 #endif
