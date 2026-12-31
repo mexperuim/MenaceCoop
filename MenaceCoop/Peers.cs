@@ -27,6 +27,32 @@ internal static class Peers
 
     // This install's identity. Generated on first launch (MelonEntry).
     internal static string LocalKey = "";
+    // This start of the game. Unlike the install id it cannot be copied along with
+    // a mod folder, so it is the sure sign that a hello comes from a player who was
+    // here a moment ago.
+    internal static readonly string LocalRun = Guid.NewGuid().ToString("N");
+    internal static string HelloKey
+    {
+        get
+        {
+#if COOP_DEVTOOLS
+            if (DebugSync.Has("sameid")) return "sameid";   // friends who copied one mod folder
+#endif
+            return LocalKey;
+        }
+    }
+    // Dev: the behaviour up to 5.5.7, to reproduce BUGS #115.
+    private static bool OldAdmit
+    {
+        get
+        {
+#if COOP_DEVTOOLS
+            return DebugSync.Has("oldid");
+#else
+            return false;
+#endif
+        }
+    }
     // DISPLAY NAMES (user 2026-10-02): set in the co-op panel under Join, shown
     // to everyone -- unit tags, cursor markers, the player list, the squad picker
     // and the turn banner. A player who has set none keeps the old labels
@@ -81,9 +107,43 @@ internal static class Peers
         try { MelonLoader.MelonPreferences.Save(); } catch { }
         Plugin.Logger.LogInfo($"[PEER] Display name set to '{n ?? "(none)"}'");
         RosterVersion++;
-        if (!CoopNet.Connected) return;
-        if (CoopNet.Mode == CoopMode.Host) BroadcastRoster();
-        else CoopNet.Send(new CoopMsg { T = "pname", Name = n ?? "" });
+        Tick();   // tells the others
+    }
+
+    // WHAT THE OTHERS KNOW ABOUT THIS PC, compared with what is set here (#115). A name
+    // changed in a settings menu or the cfg was told to nobody, so the turn banner named
+    // this player differently from PC to PC. Same for the host's turn setting, which holds
+    // for everybody: with it on for some and off for others, no two banners agreed.
+    private static string _toldName, _askedName;
+    private static bool _toldTurns;
+    private static int _namesLogged = -1;
+    internal static bool? HostTurns;    // client: the host's SequentialPlayerPhases
+
+    internal static void Tick()
+    {
+        if (!CoopNet.Connected) { HostTurns = null; _askedName = null; return; }
+        if (_namesLogged != RosterVersion)
+        {
+            _namesLogged = RosterVersion;
+            var all = new List<string>();
+            foreach (int s in SessionSeats()) all.Add($"{s}={NameOf(s)}");
+            Plugin.Logger.LogInfo($"[PEER] Names here: {string.Join(", ", all)}");
+        }
+#if COOP_DEVTOOLS
+        DebugSync.PeersTick();
+#endif
+        string mine = LocalCustomName;
+        if (CoopNet.Mode == CoopMode.Host)
+        {
+            if (mine == _toldName && Plugin.SequentialPhases.Value == _toldTurns) return;
+            BroadcastRoster();
+            return;
+        }
+        if (HostTurns == null || mine == _toldName || (mine ?? "") == _askedName) return;   // no roster yet, known, or asked
+        _askedName = mine ?? "";
+        RosterVersion++;
+        Plugin.Logger.LogInfo($"[PEER] Name changed to '{mine ?? "(none)"}' -- telling the others");
+        CoopNet.Send(new CoopMsg { T = "pname", Name = _askedName });
     }
 
     // Host: a client renamed itself.
@@ -144,6 +204,7 @@ internal static class Peers
     // Host: install key -> seat for the whole game session, so a rejoin keeps its
     // seat. Not yet persisted with a battle save (Phase 3 rejoin).
     private static readonly Dictionary<string, int> _seatByKey = new();
+    private static readonly Dictionary<string, int> _seatByRun = new();
     private static readonly Dictionary<int, string> _nameBySeat = new();
 
     internal static string NameOf(int seat) => CustomName(seat) ?? $"Player {seat + 1}";
@@ -161,7 +222,7 @@ internal static class Peers
             return -1;
         }
         string key = string.IsNullOrEmpty(hello.Key) ? "" : hello.Key;
-        if (key.Length > 0 && key == LocalKey)
+        if (key.Length > 0 && key == HelloKey)
         {
             Plugin.Logger.LogWarning("[PEER] A player's install id equals ours (MelonPreferences.cfg copied between installs?). "
                 + "Delete InstallId from one of them to give it a new one.");
@@ -174,7 +235,21 @@ internal static class Peers
         // stranger arriving after a player left, is that player's seat and squads:
         // at two players exactly the pre-v5 behaviour (a new partner inherits).
         int seat = -1;
-        bool known = key.Length > 0 && _seatByKey.TryGetValue(key, out seat) && HostLinks.BySeat(seat) == null;
+        string run = OldAdmit ? "" : hello.Run ?? "";
+        bool known = run.Length > 0 && _seatByRun.TryGetValue(run, out seat);
+        if (known)
+        {
+            // The same running game again. A connection of theirs that still looks
+            // alive here is a dead one nobody has told us about: a player has only
+            // one. Without this they got a second seat, without squads.
+            var old = HostLinks.BySeat(seat);
+            if (old != null)
+            {
+                Plugin.Logger.LogWarning($"[PEER] {NameOf(seat)} reconnected while link {old.Id} still looked alive; link {old.Id} is closed");
+                HostLinks.Retire(old);
+            }
+        }
+        else known = key.Length > 0 && _seatByKey.TryGetValue(key, out seat) && HostLinks.BySeat(seat) == null;
         if (!known)
         {
             seat = 1;
@@ -185,6 +260,12 @@ internal static class Peers
             foreach (var k in stale) _seatByKey.Remove(k);
             if (key.Length > 0) _seatByKey[key] = seat;
         }
+        // One session per seat: an earlier sitter who returns must not close this one.
+        foreach (var k in new List<string>(_seatByRun.Keys)) if (_seatByRun[k] == seat) _seatByRun.Remove(k);
+        if (run.Length > 0) _seatByRun[run] = seat;
+        // Whoever held this seat before has left: book that BEFORE the seat is taken
+        // again, or it would take the units from the player sitting down now.
+        DrainLost();
         link.Seat = seat;
         LastAdmitted = seat;
         _nameBySeat[seat] = hello.Name;
@@ -192,13 +273,29 @@ internal static class Peers
         Plugin.Logger.LogInfo($"[PEER] {hello.Name ?? "player"} (link {link.Id}) {(known ? "rejoined" : "admitted")} -> seat {seat}"
             + (key.Length > 0 ? "" : " (no install id: older build or duplicate)")
             + $"; seats now [{string.Join(",", SessionSeats())}]");
-        // The SAME player back (known install id): their units come back to them.
-        if (known) Ownership.ReturnLent(seat);
+        // THE SEAT'S UNITS COME BACK WITH WHOEVER SITS THERE (BUGS #115). This was
+        // done for a known install id only, but the player joining always gets the
+        // original split ("own", GuestReload), which says the seat's squads are
+        // theirs. A player whose id was not recognised (a mod folder copied between
+        // friends carries the id along) then saw their squads and could not order
+        // them: on the host they still belonged to the host, so their turn never came.
+        if (known || !OldAdmit) Ownership.ReturnLent(seat);
         return seat;
     }
 
-    // Host: a client's link dropped.
-    internal static void NoteLost(int seat)
+    // Host: a client's link dropped. Links end on network threads, but squads and
+    // locks belong to the main thread, so the seat waits here until it is drained.
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<int> _lost = new();
+    internal static void NoteLost(int seat) => _lost.Enqueue(seat);
+
+    // Main thread: every frame before the messages, and in Admit.
+    internal static void DrainLost()
+    {
+        while (_lost.TryDequeue(out int seat))
+            if (CoopNet.Mode == CoopMode.Host) Lost(seat);
+    }
+
+    private static void Lost(int seat)
     {
         _ready.Remove(seat);
         Replication.ReleaseLockOf(seat, "left the session");
@@ -219,8 +316,11 @@ internal static class Peers
     {
         if (CoopNet.Mode != CoopMode.Host) return;
         var parts = new List<string>();
-        foreach (var s in SessionSeats()) parts.Add($"{s}:{CustomName(s) ?? ""}");
-        CoopNet.Send(new CoopMsg { T = "players", Data = string.Join(";", parts) });
+        // The names as chosen: every PC adds the "(2)" itself (CustomName). Sent with it, a
+        // third player of the same name was counted twice and read differently per PC (#115).
+        foreach (var s in SessionSeats()) parts.Add($"{s}:{RawName(s) ?? ""}");
+        _toldName = LocalCustomName; _toldTurns = Plugin.SequentialPhases.Value;
+        CoopNet.Send(new CoopMsg { T = "players", Data = string.Join(";", parts), Prm = _toldTurns ? 1 : 0 });
         RosterVersion++;
     }
 
@@ -234,7 +334,10 @@ internal static class Peers
             if (c <= 0 || !int.TryParse(part.Substring(0, c), out int seat)) continue;
             _roster.Add(seat);
             if (seat != LocalSeat) _nameBySeat[seat] = part.Substring(c + 1);
+            else { _toldName = Clean(part.Substring(c + 1)); _askedName = null; }
         }
+        if (HostTurns != (m.Prm == 1)) Plugin.Logger.LogInfo($"[TURN] The host plays with one player at a time: {(m.Prm == 1 ? "on" : "off")} (this PC's own setting: {(TurnControl.Own ? "on" : "off")})");
+        HostTurns = m.Prm == 1;
         RosterVersion++;
         Replication.ReleaseLocksNotIn(_roster);
         GuestReload.OnRoster(_roster);
@@ -294,11 +397,16 @@ internal static class Peers
                 var link = HostLinks.ById(m.ViaLink);
                 if (link == null || link.Seat <= 0)
                 {
-                    // Before its hello was handled: hold nothing back, but say so.
+                    // No seat, no say: until its hello gave it one, the only sender we have
+                    // is the one the message claims, and that could be another player.
                     if (_fromWarnings++ < 20)
-                        Plugin.Logger.LogWarning($"[PEER] '{m.T}' from link {m.ViaLink} before its seat was assigned");
+                        Plugin.Logger.LogWarning($"[PEER] Dropped '{m.T}' from link {m.ViaLink}: it has no seat yet");
+                    return false;
                 }
-                else m.From = link.Seat;
+                m.From = link.Seat;
+                // Log pieces: limited per player, and passed on, by SharedLog itself.
+                if (m.T == SharedLog.MsgType) { SharedLog.HandleOnHost(link.Seat, m); return false; }
+                if (Relay.Refuse(m)) return false;
             }
             Relay.MaybeForward(m);
             if (m.To > 0) return false;           // client-to-client: forwarded, not ours
@@ -313,6 +421,7 @@ internal static class Peers
         }
         if (m.From == LocalSeat && m.From > 0 && _fromWarnings++ < 20)
             Plugin.Logger.LogWarning($"[PEER] '{m.T}' came back to us (From = our seat {LocalSeat})");
+        if (m.T == SharedLog.MsgType) { SharedLog.HandleOnClient(m); return false; }
         return true;
     }
 }

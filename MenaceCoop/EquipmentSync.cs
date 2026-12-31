@@ -75,6 +75,8 @@ internal static class EquipmentSync
         return -1;
     }
 
+    internal static bool IsHiredUnits(ItemContainer container) => ContainerUnitIndex(container) >= 0;
+
     internal static void OnHostPlace(ItemContainer container, Item item, int index)
     {
         if (!ActiveHost || item == null) return;

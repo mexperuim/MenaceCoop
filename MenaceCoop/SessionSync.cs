@@ -223,21 +223,46 @@ internal static class SessionSync
             if (_queuedMissionIdx < 0)
                 CoopRunner.SetSyncBlocker(false);
         }
-        // LOCAL watchdog only: our own game never finished its load. It reports a
-        // failure -- it never counts the load as done, so a mission can no longer
-        // launch on top of a half-loaded campaign.
-        else if (Time.realtimeSinceStartup - _awaitingSince > 120f)
+        // FAILED = the game's own load threw. It used to be "120 s have passed", which
+        // called a slow PC failed. A load that just takes long goes on; the host sees who
+        // it waits for and can press STOP WAITING.
+        else if (SaveLoadPatches.Failed > _preLoadFailed || DevLoadFails())
         {
             _awaitingLoadDone = false;
-            Plugin.Logger.LogError($"[SESSION] Our game never finished loading '{_loadingSave}' (120 s) -- treating the load as FAILED");
+            Plugin.Logger.LogError($"[SESSION] Our game could not load '{_loadingSave}': {SaveLoadPatches.LastError}");
             if (_relaunchLoad) { _relaunchLoad = false; _queuedMissionIdx = -1; CoopRunner.SetSyncBlocker(false); return; }
-            CoopNet.Send(new CoopMsg { T = "syncfail", Data = "the save did not finish loading" });
-            if (_loadingSave != null && _loadingSave == _queuedMissionSave)
-                FailGuestEntry("the battle's save did not finish loading");
+            CoopNet.Send(new CoopMsg { T = "syncfail", Data = "the save could not be loaded" });
+            bool battle = _loadingSave != null && _loadingSave == _queuedMissionSave;
+            _failedSave = _loadingSave;   // a mission start still on its way must not use it
             _loadingSave = null;
             CoopRunner.SetSyncBlocker(false);
+            if (battle) FailGuestEntry("the battle's save could not be loaded");
+            else GuestReload.EntryFailed("the battle's save could not be loaded");
+        }
+        else if (Time.realtimeSinceStartup - _awaitingSince > 60f)
+        {
+            Plugin.Logger.LogInfo($"[SESSION] Still loading '{_loadingSave}' (last step: {SaveLoadPatches.LastStep ?? "none yet"})");
+            _awaitingSince = Time.realtimeSinceStartup;
         }
     }
+
+    private static int _preLoadFailed;
+
+    // Scenario "loadfail": player 3's first load during a reload fails.
+    private static bool DevLoadFails()
+    {
+#if COOP_DEVTOOLS
+        if (_devLoadFailed || !DebugSync.Has("loadfail") || Peers.LocalSeat != 2 || !GuestReload.GuestCatchingUp) return false;
+        _devLoadFailed = true;
+        Plugin.Logger.LogWarning("[DEBUG] scenario loadfail: calling this load failed");
+        return true;
+#else
+        return false;
+#endif
+    }
+#if COOP_DEVTOOLS
+    private static bool _devLoadFailed;
+#endif
 
     // Post-battle auto-sync: after the host closes the mission-results screen
     // (loot/XP decisions final), push the fresh state to the guest so drift
@@ -418,16 +443,19 @@ internal static class SessionSync
     }
 
     // Host, from the co-op panel: a person decided not to wait any longer.
-    internal static bool Waiting => CoopNet.Mode == CoopMode.Host && (SyncInFlight || HostHoldFire);
+    internal static bool Waiting => CoopNet.Mode == CoopMode.Host
+        && (SyncInFlight || HostHoldFire || GuestReload.HostActive || GuestReload.LocalCatchingUp);
 
     internal static void StopWaiting()
     {
         if (CoopNet.Mode != CoopMode.Host) return;
+        GuestReload.StopWaiting();
         Plugin.Logger.LogWarning($"[SESSION] STOP WAITING pressed (sync pending [{string.Join(",", _syncPending)}], hold-fire={HostHoldFire}) -- continuing without them");
         _syncPending.Clear();
         SyncSentAt = -1f;
         if (HostHoldFire)
         {
+            GuestReload.NoteLateAtStart();
             HostHoldFire = false;
             PartnerBattleConfirmed = true;
         }
@@ -585,6 +613,7 @@ internal static class SessionSync
         CoopRunner.SetSyncBlocker(false);
         CoopNet.Status = "Could not enter the mission: " + why;
         if (CoopNet.Mode != CoopMode.Guest) { Plugin.Logger.LogError($"[SESSION] Mission relaunch FAILED: {why}"); return; }
+        if (GuestReload.EntryFailed(why)) return;   // a reload: reported and retried there
         Plugin.Logger.LogError($"[SESSION] Mission entry FAILED: {why} -- told the host");
         CoopNet.Send(new CoopMsg { T = "entryfail", Data = why });
     }
@@ -598,7 +627,9 @@ internal static class SessionSync
         if (CoopNet.Mode != CoopMode.Host) return;
         string who = Peers.NameOf(seat);
         Plugin.Logger.LogError($"[SESSION] {who} (seat {seat}) {(entry ? "could not enter the battle" : "could not load the sync")}: {m.Data}");
-        if (ClearSyncInFlight(seat) && !HostHoldFire) CoopRunner.SetSyncBlocker(false);
+        bool none = ClearSyncInFlight(seat);
+        if (GuestReload.HostActive) return;   // its own report ("reloadfail") follows
+        if (none && !HostHoldFire) CoopRunner.SetSyncBlocker(false);
         string text = entry
             ? $"{who} could not enter the battle ({m.Data}). Press FIX DESYNC to bring them in, or STOP WAITING in the co-op panel to play on."
             : $"{who} could not load your game ({m.Data}). Press 'Sync partner to my game' to retry.";
@@ -635,6 +666,9 @@ internal static class SessionSync
         }
         if (!TacticalUiUp()) return;
         if (!tm.IsPlayerTurn()) return;
+#if COOP_DEVTOOLS
+        if (DebugSync.StartsLate()) return;
+#endif
         _guestReadyPending = false;
         // The battle state came from the host's save, so faction/round are
         // identical right now -- drop any queued advances from the load window
@@ -947,9 +981,11 @@ internal static class SessionSync
         _relaunchLoad = true;
         _preLoadStrategyPtr = StrategyState.Get()?.Pointer ?? IntPtr.Zero;
         _preLoadProcessed = SaveLoadPatches.Completed;
+        _preLoadFailed = SaveLoadPatches.Failed;
         _awaitingSince = Time.realtimeSinceStartup;
         RemoteLoadInProgress = true;   // lets the host load out of a battle
         try { SaveSystem.ExecLoad(state); }
+        catch (Exception e) { SaveLoadPatches.Failed++; SaveLoadPatches.LastError = e.GetType().Name + ": " + e.Message; }
         finally { RemoteLoadInProgress = false; }
         return true;
     }
@@ -957,6 +993,7 @@ internal static class SessionSync
     internal static void HandleStartMission(CoopMsg m)
     {
         if (CoopNet.Mode != CoopMode.Guest) return;
+        GuestBrowse.Stop("the host started the mission");
         _queuedMissionIdx = m.MIdx;
         _queuedMissionSeed = m.Seed;
         _queuedDeploy = m.Data ?? "";
@@ -1090,10 +1127,12 @@ internal static class SessionSync
     // backed out (the open is delayed by load-settle, so the host's exit can
     // easily beat it -- otherwise the guest is stranded in a dead prep screen).
     private static bool _hostWantsPrep;
+    internal static bool HostWantsPrep => _hostWantsPrep;
 
     internal static void HandlePrepOpen(CoopMsg m)
     {
         if (CoopNet.Mode != CoopMode.Guest) return;
+        GuestBrowse.Stop("the host plans a mission");
         _hostWantsPrep = true;
         _queuedPrepIdx = m.MIdx;
         _queuedPrepSeed = m.Seed;
@@ -1590,15 +1629,33 @@ internal static class SessionSync
         Plugin.Logger.LogInfo($"[SESSION] Preview state: {s}");
     }
 
+    // Present, scheduled or being generated = not failed. The screen not open yet counts too.
+    private static bool PreviewStillWorking()
+    {
+        if (_launchScreen == null || _previewSeenAt >= 0f) return true;
+        try
+        {
+            var mp = _launchScreen.GetMissionPreview();
+            return mp != null && (mp.m_CurrentCoroutine != null || mp.m_ScheduledMission != null
+                || mp.m_CurrentlyGeneratedMission != null || _launchScreen.m_PreviewNeedsUpdate);
+        }
+        catch { return false; }
+    }
+
     private static void UpdateAutoLaunch()
     {
         if (!AutoLaunchPending) return;
         float now = Time.realtimeSinceStartup;
-        // LOCAL watchdog: our own map preview never finished (#65 family). It
-        // only reports the failure -- the host is told, nothing goes ahead.
+        // Our own map preview (#65 family). The clock only says when to LOOK; whether it
+        // failed is the generator's own state. Slow is not failed.
+        if (now > _autoLaunchDeadline && PreviewStillWorking())
+        {
+            _autoLaunchDeadline = now + 60f;
+            Plugin.Logger.LogInfo("[SESSION] Mission preview is still being made -- waiting on");
+        }
         if (now > _autoLaunchDeadline)
         {
-            Plugin.Logger.LogError("[SESSION] Auto-launch timed out waiting for mission prep");
+            Plugin.Logger.LogError("[SESSION] The mission preview is not there and nothing is making it");
             FailGuestEntry("the mission map preview never finished generating");
             return;
         }
@@ -1747,6 +1804,7 @@ internal static class SessionSync
             Plugin.Logger.LogWarning("[SESSION] Ignoring remote load request (this side is not a guest)");
             return;
         }
+        GuestBrowse.Stop("the host's campaign is loading");
         string name = IOPath.GetFileName(m.FName ?? "");
         if (!SaveTransfer.CompletedFiles.Contains(name))
         {
@@ -1917,9 +1975,11 @@ internal static class SessionSync
         _loadingSave = name;
         _preLoadStrategyPtr = StrategyState.Get()?.Pointer ?? IntPtr.Zero;
         _preLoadProcessed = SaveLoadPatches.Completed;
+        _preLoadFailed = SaveLoadPatches.Failed;
         _awaitingSince = Time.realtimeSinceStartup;
         RemoteLoadInProgress = true;
         try { SaveSystem.ExecLoad(state); }
+        catch (Exception e) { SaveLoadPatches.Failed++; SaveLoadPatches.LastError = e.GetType().Name + ": " + e.Message; }
         finally { RemoteLoadInProgress = false; }
     }
 
@@ -2018,6 +2078,19 @@ internal static class SaveLoadPatches
     {
         var t = CoroutineType();
         return t != null ? AccessTools.Method(t, "MoveNext") : null;
+    }
+
+    // The load threw: Unity drops the coroutine and it will never finish.
+    internal static int Failed;
+    internal static string LastError;
+    internal static string LastStep => _lastStep;
+
+    [HarmonyFinalizer]
+    private static void OnThrow(Exception __exception)
+    {
+        if (__exception == null) return;
+        Failed++;
+        LastError = __exception.GetType().Name + ": " + __exception.Message;
     }
 
     [HarmonyPostfix]

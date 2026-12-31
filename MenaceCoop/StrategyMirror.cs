@@ -163,7 +163,7 @@ internal static class StrategyMirror
             if (_reopenAt > 0 && now >= _reopenAt)
             {
                 _reopenAt = -1f;
-                if (_hostOpenScreen != null && StrategyState.Get() != null
+                if (!GuestBrowse.On && _hostOpenScreen != null && StrategyState.Get() != null
                     && Menace.Tactical.TacticalManager.Get() == null)
                 {
                     Plugin.Logger.LogInfo($"[STRAT] Reopening mirrored screen after sync: {_hostOpenScreen}");
@@ -184,57 +184,20 @@ internal static class StrategyMirror
                 // stops "buying" for good. When the host is NOT in a mirrored
                 // screen, a screen the guest opened for itself (squads /
                 // O.C.I.) stays fully browsable.
-                ViewerLocked = _hostOpenScreen != null && CurrentMirroredOpen() != null;
+                ViewerLocked = !GuestBrowse.On && _hostOpenScreen != null && CurrentMirroredOpen() != null;
             }
         }
     }
 
     internal static bool ViewerLocked;
 
-    // "LET ME CLICK" (tester request 2026-10-01; same design as Darkest Dungeon
-    // Together's input-gate release). The viewer shield made the guest feel
-    // locked out -- no opening commanders, units or perks while the host was in a
-    // screen, and the post-operation dialog could not be answered. Whitelisting
-    // each panel is a long road with a wrong turn in it, so the player can simply
-    // say "let me click" for 30 s; it lapses on its own, or press again to end
-    // it. Nothing campaign-changing gets through: every mutation (vars, items,
-    // market, hiring, perks, dismissals, squad edits, equipment) is still refused
-    // at the data layer.
-    internal const float FreeClickSeconds = 30f;
-    private static float _freeClicksUntil;
-    private static bool _freeClicksLogged;
-
-    internal static bool FreeClicks
+    // The screens a guest gets through by itself. The il2cpp type's name: GetType()
+    // gives the wrapper's, which is always "UIScreen" here.
+    internal static bool OnResultScreen(UIManager ui = null, bool orMenu = false)
     {
-        get
-        {
-            bool on = CoopNet.Mode == CoopMode.Guest && CoopNet.Connected
-                      && UnityEngine.Time.realtimeSinceStartup < _freeClicksUntil;
-            if (!on && _freeClicksLogged)
-            {
-                _freeClicksLogged = false;
-                Plugin.Logger.LogInfo("[STRAT] Guest free clicks lapsed -- viewing the host's screens again");
-            }
-            return on;
-        }
-    }
-
-    internal static int FreeClicksLeft
-        => FreeClicks ? (int)System.Math.Ceiling(_freeClicksUntil - UnityEngine.Time.realtimeSinceStartup) : 0;
-
-    internal static void ToggleFreeClicks()
-    {
-        if (FreeClicks)
-        {
-            _freeClicksUntil = 0f;
-            _ = FreeClicks;   // logs the end
-            CoopNet.Status = "Viewing the host's screens again";
-            return;
-        }
-        _freeClicksUntil = UnityEngine.Time.realtimeSinceStartup + FreeClickSeconds;
-        _freeClicksLogged = true;
-        Plugin.Logger.LogInfo($"[STRAT] Guest LET ME CLICK for {FreeClickSeconds:F0}s (view only -- campaign changes stay blocked)");
-        CoopNet.Status = $"Clicks free for {FreeClickSeconds:F0}s -- look around; changes stay with the host";
+        string s = GuestBrowse.NameOf((ui ?? UIManager.Get())?.GetActiveScreen());
+        return s is "MissionResultUIScreen" or "OperationResultUIScreen"
+            || (orMenu && s is "TitleUIScreen" or "SplashUIScreen" or "EmptyUIScreen");
     }
 
     // The TOPMOST mirrored screen, not the first one in the list. The market
@@ -634,6 +597,7 @@ internal static class StrategyMirror
         // we can't act on it right now.
         if (open) _hostOpenScreen = m.SkillId;
         else if (_hostOpenScreen == m.SkillId) _hostOpenScreen = null;
+        if (GuestBrowse.On) return;   // not pulled along; ending it opens the host's screen
         if (StrategyState.Get() == null || Menace.Tactical.TacticalManager.Get() != null) return;
         Applying = true;
         try
@@ -806,7 +770,7 @@ internal static class StrategyMirror
 
     internal static bool BlockGuestTransaction(string what, string display)
     {
-        if (!GuestUiReplay && UnityEngine.Time.realtimeSinceStartup - CoopRunner.LastUserInputAt > 0.6f)
+        if (!GuestUiReplay && !GuestBrowse.On && UnityEngine.Time.realtimeSinceStartup - CoopRunner.LastUserInputAt > 0.6f)
             return false;   // engine-driven (load / init) -- must pass
         return BlockGuestMutation(what, display);
     }
@@ -962,7 +926,7 @@ internal static class StrategyMirrorPatches
         // itself whenever the host isn't driving a mirrored screen. The market
         // and hiring stay host-only (they exist to spend money).
         if (StrategyMirror.IsGuestBrowsable(_screenPrefabName)
-            && (StrategyMirror.HostOpenScreen == null || StrategyMirror.FreeClicks)) return true;
+            && (StrategyMirror.HostOpenScreen == null || GuestBrowse.On)) return true;
         string msg = StrategyMirror.HostOpenScreen != null
             ? $"BLOCKED -- the host is in the {StrategyMirror.FriendlyName(StrategyMirror.HostOpenScreen)} screen; you'll see it together"
             : $"BLOCKED -- the {StrategyMirror.FriendlyName(_screenPrefabName)} screen is opened by the host";
@@ -1047,7 +1011,7 @@ internal static class StrategyMirrorPatches
             "BLOCKED -- only the host can change perks");
 
     // Picking a perk and dismissing a leader were never gated: the viewer
-    // shield stopped the clicks. FREE CLICKS lifts that shield, so gate them here.
+    // shield stopped the clicks. A guest looking around has no shield, so gate them here.
     [HarmonyPatch(typeof(BaseUnitLeader), nameof(BaseUnitLeader.AddPerk))]
     [HarmonyPrefix]
     private static bool GateAddPerk()
@@ -1074,37 +1038,33 @@ internal static class StrategyMirrorPatches
     // is refused in the strategy layer, except
     //   - dialogs (the game menu, reward pop-ups the engine raises on its own),
     //   - the title / result screens the guest has to get through by itself,
-    //   - "Let me click" (look-only), and even then never the ACTION buttons:
-    //     abort / plan mission / start operation / event messages.
+    //   - what the list in GuestBrowse lets through while the guest looks around.
     // The co-op panel is a separate UI and is unaffected. Replays (Applying)
     // always pass.
-    private static readonly string[] GuestClickableScreens =
-        { "TitleUIScreen", "SplashUIScreen", "EmptyUIScreen", "MissionResultUIScreen", "OperationResultUIScreen" };
     private static float _lastGuestClickLogAt;
 
     [HarmonyPatch(typeof(Menace.UI.InteractiveElement), nameof(Menace.UI.InteractiveElement.OnClicked))]
     [HarmonyPrefix]
-    private static bool GateGuestClicks(Menace.UI.InteractiveElement __instance)
+    private static bool GateGuestClicks(Menace.UI.InteractiveElement __instance, UnityEngine.UIElements.MouseButton _mouseButton)
     {
         if (CoopNet.Mode != CoopMode.Guest || !CoopNet.Connected) return true;
         if (ConversationSync.Applying || StrategyMirror.Applying || SessionSync.ModLaunching) return true;
         if (Menace.Tactical.TacticalManager.Get() != null) return true;   // battle: own squads
+        if (GuestBrowse.Decides) return GuestBrowse.Click(__instance, _mouseButton);
         if (EquipmentSync.OwnLoadoutClick(__instance)) return true;     // own squad's loadout in prep
         try
         {
             var ui = UIManager.Get();
             if (ui != null && ui.IsDialogOpen()) return true;
-            string active = ui?.GetActiveScreen()?.GetType().Name;
-            if (active != null && System.Array.IndexOf(GuestClickableScreens, active) >= 0) return true;
+            if (StrategyMirror.OnResultScreen(ui, orMenu: true)) return true;
         }
         catch { }
 
         bool action = IsGuestActionButton(__instance);
-        if (StrategyMirror.FreeClicks && !action) return true;
 
         string msg = action
             ? "BLOCKED -- the host decides this; you'll follow along"
-            : "BLOCKED -- the host drives the campaign (\"Let me click\" in the co-op panel to look around)";
+            : "BLOCKED -- the host drives the campaign (\"Look around\" in the co-op panel to open Squads and O.C.I. yourself)";
         CoopNet.Status = "The host drives the campaign screens";
         CoopRunner.ShowActionBlocked(msg);
         if (UnityEngine.Time.realtimeSinceStartup - _lastGuestClickLogAt > 2f)
@@ -1199,7 +1159,7 @@ internal static class StrategyMirrorPatches
     [HarmonyPrefix]
     private static bool GateViewerClicks(Menace.UI.InteractiveElement __instance)
     {
-        if (!StrategyMirror.ViewerLocked || StrategyMirror.FreeClicks) return true;
+        if (!StrategyMirror.ViewerLocked || GuestBrowse.Decides) return true;
         if (EquipmentSync.OwnLoadoutClick(__instance)) return true;     // own squad's loadout in prep
         if (CoopNet.Mode != CoopMode.Guest || !CoopNet.Connected || !Plugin.LiveStrategy.Value) return true;
         if (UnityEngine.Time.realtimeSinceStartup - _lastShieldLogAt > 2f)

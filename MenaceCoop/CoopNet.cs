@@ -51,6 +51,7 @@ internal class CoopMsg
     public int From { get; set; } = -1;
     public int To { get; set; } = -1;
     public string Key { get; set; }    // hello: sender's install id (Peers.LocalKey)
+    public string Run { get; set; }    // hello: sender's game session (Peers.LocalRun)
     public string Name { get; set; }   // hello: sender's player name
     public string Seats { get; set; }  // own: seat per deploy slot, "0,1,0,1"
     // Host only, never serialised (a field): the link this message was read from.
@@ -125,7 +126,7 @@ internal static class CoopNet
     internal static CoopMode Mode = CoopMode.Off;
     internal static TransportKind Transport = TransportKind.Tcp;
     internal static readonly ConcurrentQueue<CoopMsg> Incoming = new();
-    private static readonly ConcurrentQueue<CoopMsg> Outgoing = new();
+    internal static readonly ConcurrentQueue<CoopMsg> Outgoing = new();
 
     private static TcpListener _listener;
     private static TcpClient _client;
@@ -832,7 +833,7 @@ internal static class CoopNet
     private static CoopMsg Hello() => new CoopMsg
     {
         T = "hello", Ver = Plugin.ReportedVersion, GVer = Plugin.GameFingerprint, Mods = ModList.Local,
-        Key = Peers.LocalKey, Name = Peers.LocalCustomName,
+        Key = Peers.HelloKey, Run = Peers.LocalRun, Name = Peers.LocalCustomName,
     };
 
     // To one seat. At N=2 there is one link, so this differs from Send only in

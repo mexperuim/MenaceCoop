@@ -509,6 +509,13 @@ internal static class ContainerSync
     {
         if (passenger == null || t == null) return false;
         string who = DesyncDetector.TemplateNameOf(passenger);
+        // The engine boards whatever stands on the tile (#89).
+        var there = t.GetEntity();
+        if (there == null || !there.IsContainerForEntities())
+        {
+            Plugin.Logger.LogWarning($"[CONTAINER] '{who}' not boarded: '{what}' is not on that tile here, or takes no passengers");
+            return false;
+        }
         bool prev = Replication.ApplyingRemote;
         Replication.ApplyingRemote = true;
         try

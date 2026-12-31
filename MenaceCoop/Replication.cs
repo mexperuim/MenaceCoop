@@ -369,7 +369,7 @@ internal static class Replication
         if (UnityEngine.Time.realtimeSinceStartup - _lastMuteLogAt > 2f)
         {
             _lastMuteLogAt = UnityEngine.Time.realtimeSinceStartup;
-            Plugin.Logger.LogWarning($"[NET] Order NOT broadcast -- {why}");
+            Plugin.Logger.LogWarning($"[NET] Order NOT broadcast -- {why} (control: Player {TurnControl.Holder + 1})");
         }
         return false;
     }
@@ -2571,6 +2571,7 @@ internal static class Replication
     internal static bool BoardSettled(float quietFor = 0.75f)
         => !AnyActorMoving() && UnityEngine.Time.realtimeSinceStartup - _lastMovingAt > quietFor;
     internal static int DeferredCount => _deferred.Count;
+    internal static bool SkillDeferred { get { foreach (var d in _deferred) if (d.Item1.T == "skill") return true; return false; } }
     // Orders held for our own round roll (#96) must not block the paths that
     // PERFORM that roll -- they would wait on each other until the failsafe.
     private static int BlockingDeferred => _deferred.Count - _roundHeld.Count;
@@ -2666,6 +2667,49 @@ internal static class Replication
         try { tm.InvokeOnTurnEnd(actor); }
         catch (Exception e) { Plugin.Logger.LogWarning($"[SYNC] Turn end for partner's '{DesyncDetector.TemplateNameOf(actor)}' threw: {e.GetType().Name}: {e.Message}"); return; }
         Plugin.Logger.LogInfo($"[SYNC] Ran turn end for partner's '{DesyncDetector.TemplateNameOf(actor)}' ({why})");
+    }
+
+    // HOST: the squads of a player who is still loading after STOP WAITING sit this round
+    // out. Sent as the same turn-done a skip sends, so every PC ends the same squads.
+    internal static void SitOutRound(TacticalManager tm, int seat)
+    {
+        if (CoopNet.Mode != CoopMode.Host) return;
+        var actors = tm.GetPlayerFaction()?.GetActors();
+        if (actors == null) return;
+        var todo = new System.Collections.Generic.List<Actor>();
+        for (int i = 0; i < actors.Count; i++)
+        {
+            var a = actors[i];
+            if (a == null || a.IsDying() || a.IsTurnDone()) continue;
+            if (Ownership.IsKnownPlayerUnit(a) && Ownership.OwnerOf(a) == seat) todo.Add(a);
+        }
+        foreach (var a in todo)
+        {
+            try
+            {
+                int seed = NewSeed();
+                ApplyingRemote = true;
+                try
+                {
+                    Reseed(seed);
+                    a.SetTurnDone(true);
+                    a.MarkAsHasActed();
+                    EnsureTurnEnded(a, "still loading");
+                }
+                finally { ApplyingRemote = false; }
+                NotePartnerTurnEnded();
+
+                int ax = -1, ay = -1, ap = 0;
+                var tile = a.GetLastTile();
+                if (tile != null) { var pos = tile.GetTilePos(); ax = pos.x; ay = pos.y; }
+                try { ap = a.GetActionPoints(); } catch { }
+                var msg = new CoopMsg { T = "done", Seed = seed, AX = ax, AY = ay, Prm = 1, MoveAction = ap };
+                StampIds(msg, a, isOrder: false);
+                CoopNet.Send(msg);
+                Plugin.Logger.LogInfo($"[TURN] '{DesyncDetector.TemplateNameOf(a)}' sits round {CurrentRound()} out: Player {seat + 1} is still loading (done={a.IsTurnDone()})");
+            }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[TURN] ending the turn of a loading player's squad failed: {e.GetType().Name}: {e.Message}"); }
+        }
     }
 
     // The host's battle is OVER (its result screen is up). The guest's battle is
@@ -2775,6 +2819,9 @@ internal static class Replication
         catch { }
     }
 
+    private static Entity Boardable(Entity e, Actor who)
+        => e != null && e.Pointer != who.Pointer && e.IsContainerForEntities() ? e : null;
+
     internal static void ApplyContainer(Actor actor, CoopMsg m, Tile dest)
     {
         if (actor == null) return;
@@ -2785,9 +2832,11 @@ internal static class Replication
                 actor.m_EnterContainerAfterMovement = null;   // plain move / leaving a building
                 return;
             }
-            var ent = GetTile(m.CtX, m.CtY)?.GetEntity();
-            if (ent == null || ent.Pointer == actor.Pointer)
-                ent = dest?.GetEntity();                      // fallback: building at the destination
+            // ONLY SOMETHING THAT TAKES PASSENGERS (#89: a squad ended up inside a truck
+            // that cannot be entered). The sender names a tile; when the boards differ,
+            // anything may be parked on it here, and the engine boards what it is given.
+            var ent = Boardable(GetTile(m.CtX, m.CtY)?.GetEntity(), actor)
+                      ?? Boardable(dest?.GetEntity(), actor);   // fallback: building at the destination
             actor.m_EnterContainerAfterMovement = ent;
             if (ent == null)
                 Plugin.Logger.LogWarning($"[SYNC] No container found at ({m.CtX},{m.CtY}) -- unit will stop outside the building");
@@ -3470,6 +3519,9 @@ internal static class Replication
             case "esup": SuppressionSync.HandleRemote(m); break;
             case "hashrows": DesyncDetector.HandleHashRows(m); break;
             case "dbg": DebugSync.HandleCommand(m); break;
+#if COOP_DEVTOOLS
+            case "dbrowse": BrowseTest.Handle(m); break;
+#endif
             case "estance": SuppressionSync.HandleStance(m); break;
             case "efacing": FacingSync.Handle(m); break;
             case "efx": EffectSync.HandleRemote(m); break;
@@ -3535,7 +3587,8 @@ internal static class Replication
                 {
                     // v5: hold fire until EVERY connected client is in.
                     Peers.SetReady(SenderSeat(m));
-                    SessionSync.HostHoldFire = !Peers.AllClientsReady;
+                    // Never raised again here: somebody may have pressed STOP WAITING.
+                    if (SessionSync.HostHoldFire) SessionSync.HostHoldFire = !Peers.AllClientsReady;
                     if (SessionSync.HostHoldFire)
                         Plugin.Logger.LogInfo($"[SESSION] Player {SenderSeat(m) + 1} is in; still waiting for the others");
                 }
@@ -3571,7 +3624,8 @@ internal static class Replication
                 CoopNet.Status = Ownership.Active
                     ? $"Weapons free! You command {Ownership.LocalCount} of {Ownership.TotalCount} squads"
                     : "Partner is in the battle -- weapons free!";
-                CoopRunner.SetSyncBlocker(false);
+                // Host: still paused for the next player? Then the notice stays up.
+                if (CoopNet.Mode != CoopMode.Host || !SyncPauseActive) CoopRunner.SetSyncBlocker(false);
                 break;
 
             case "passreq":
@@ -3962,6 +4016,7 @@ internal static class Replication
                             try { apNow = actor.GetActionPoints(); } catch { }
                             if (apBefore >= 0 && apNow >= 0 && apNow < apBefore) used = true;
                         }
+                        if (used) GuestReload.NoteReplayedSkill(actor);
                         if (!used)
                         {
                             bool usable = false, usableOn = false;
@@ -5225,17 +5280,12 @@ internal static class ReplicationPatches
     // refused -- ending the unit here and nowhere else. Gate it like the rest.
     [HarmonyPatch(typeof(Actor), nameof(Actor.SkipTurn))]
     [HarmonyPrefix]
-    private static bool HoldSkipWhenBlocked()
+    private static bool HoldSkipWhenBlocked(Actor __instance)
     {
         if (!Replication.ActionBlockedByLock()) return true;
-        if (UnityEngine.Time.realtimeSinceStartup - _lastSkipHoldLogAt > 2f)
-        {
-            _lastSkipHoldLogAt = UnityEngine.Time.realtimeSinceStartup;
-            Plugin.Logger.LogInfo("[TURN] Skip held -- cannot act right now (see status)");
-        }
+        TurnTrace.Refused("end turn (skip)", __instance);
         return false;
     }
-    private static float _lastSkipHoldLogAt;
 
     [HarmonyPatch(typeof(Actor), nameof(Actor.SkipTurn))]
     [HarmonyPrefix]
@@ -5745,6 +5795,7 @@ internal static class ReplicationPatches
         if (HostIsHolding())
         {
             CoopNet.Status = "HOLD FIRE -- wait for your partner to finish loading in";
+            TurnTrace.Refused(what, null);
             return true;
         }
         return false;
@@ -5777,7 +5828,7 @@ internal static class ReplicationPatches
         // refuses -- so the perk attack never played on the screens that held it.
         // The hold exists to stop a player's CLICK; let the engine's own reaction run.
         if (Replication.IsEngineReaction(_parameters)) return true;
-        if (Replication.ActionBlockedByLock()) return false;
+        if (Replication.ActionBlockedByLock()) { TurnTrace.Refused("skill", __instance?.GetActor()); return false; }
 
         // Decide "is this a player order" from the ACTOR, matching the broadcast
         // gate (law 7 -- the two must never disagree). Flags were the wrong test:
@@ -5798,6 +5849,7 @@ internal static class ReplicationPatches
         if (playerOrder && Replication.AiFireInFlight() && !Replication.ApplyingRemote)
         {
             CoopNet.Status = "Hold on -- enemy fire is still resolving";
+            TurnTrace.Refused("skill", __instance?.GetActor());
             return false;
         }
         return true;
@@ -5858,7 +5910,9 @@ internal static class ReplicationPatches
             if (Ownership.Active && !Ownership.IsKnownPlayerUnit(a)) return HeldByEnemyFire(a);
         }
         catch { }
-        return Replication.ActionBlockedByLock() || HeldByEnemyFire(a);
+        if (!Replication.ActionBlockedByLock() && !HeldByEnemyFire(a)) return false;
+        TurnTrace.Refused("move", a);
+        return true;
     }
 
     [HarmonyPatch(typeof(TacticalState), nameof(TacticalState.EndTurn))]
@@ -5890,6 +5944,7 @@ internal static class ReplicationPatches
         if (CoopNet.Mode == CoopMode.Guest && CoopNet.Connected && Ownership.Active)
         {
             CoopNet.Status = "Only the host can end the whole turn";
+            TurnTrace.Refused("end turn (all)", null);
             return false;
         }
         return true;
@@ -6030,6 +6085,7 @@ internal static class ReplicationPatches
         if (CoopNet.Mode != CoopMode.Host || !CoopNet.Connected) return;
         int seed = Replication.NewSeed();
         Replication.Reseed(seed);
+        if (BattleSave.Restoring) return;       // nobody else is in this battle yet (#114)
         CoopNet.Send(new CoopMsg { T = "seed", Seed = seed });
         Plugin.Logger.LogInfo($"[SYNC] Faction switch -- set and broadcast RNG seed {seed}");
     }
@@ -6084,7 +6140,7 @@ internal static class ReplicationPatches
     [HarmonyPostfix]
     private static void HostBroadcastFactionAdvance(TacticalManager __instance)
     {
-        if (CoopNet.Mode != CoopMode.Host || !CoopNet.Connected) return;
+        if (CoopNet.Mode != CoopMode.Host || !CoopNet.Connected || BattleSave.Restoring) return;
         // Phase first: sent in the same frame as the 'ctrl' handover that
         // preceded this switch, so the guest never sees one without the other.
         try { Replication.SendHostPhaseIfChanged(__instance); } catch { }

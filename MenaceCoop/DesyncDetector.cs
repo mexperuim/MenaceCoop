@@ -827,7 +827,7 @@ internal static class DesyncDetector
             bool boardMoving = false;
             try { boardMoving = TacticalManager.IsAnyActorMoving(); } catch { }
 
-            if (CoopNet.Mode == CoopMode.Host && !boardMoving)
+            if (CoopNet.Mode == CoopMode.Host && !boardMoving && !BoardNotForOthers)
             {
                 string key = $"{tm.GetRound()}:{tm.GetActiveFactionID()}";
                 CoopNet.Send(new CoopMsg { T = "hash", Data = key, Seed = ComputeStateHash(tm) });
@@ -1098,9 +1098,15 @@ internal static class DesyncDetector
     }
     internal static bool HardSnapshotPending => _pendingHard != null;
 
+    // While the host resumes a saved battle its board is half rebuilt and the others are
+    // still in the old one: nothing about it may go out (#114, "guest is on 4, host on 1").
+    // They are brought in when the resume is done (BattleSave).
+    private static bool BoardNotForOthers => BattleSave.Restoring;
+
     // to: the client that asked (v5), or -1 for everyone.
     internal static void SendSnapshot(TacticalManager tm, int to = -1)
     {
+        if (BoardNotForOthers) return;
         try { var sm = new CoopMsg { T = "statesync", Data = BuildSnapshot(tm) }; if (to > 0) CoopNet.SendTo(sm, to); else CoopNet.Send(sm); }
         catch (Exception e) { Plugin.Logger.LogWarning($"[DESYNC] Snapshot build failed: {e.Message}"); }
     }
@@ -1112,6 +1118,7 @@ internal static class DesyncDetector
     // keep failing.
     internal static void SendHardSnapshot(TacticalManager tm, int to = -1)
     {
+        if (BoardNotForOthers) return;
         try
         {
             var hm = new CoopMsg { T = "hardsync", Data = BuildSnapshot(tm) };
@@ -1410,7 +1417,7 @@ internal static class DesyncDetector
         if (notifyPartner) CoopNet.Send(new CoopMsg { T = "spause", Data = why });
     }
 
-    internal static void EndSyncPause(string why)
+    internal static void EndSyncPause(string why, bool quiet = false)
     {
         if (!Replication.SyncPauseActive) return;
         Replication.SyncPauseActive = false;
@@ -1418,7 +1425,7 @@ internal static class DesyncDetector
         _hostMustPush = false;
         CoopRunner.SetSyncBlocker(false);
         Plugin.Logger.LogInfo($"[DESYNC] Sync pause ended: {why}");
-        CoopRunner.ShowDesyncWarning("Resync complete -- game resumed");
+        if (!quiet) CoopRunner.ShowDesyncWarning("Resync complete -- game resumed");
     }
 
     // Back-compat entry point (panel button / escalation): now always the full

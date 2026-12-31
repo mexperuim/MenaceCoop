@@ -10,6 +10,50 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.6.0 - 2026-12-31 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Added
+
+- **Look around as a guest.** Between missions a guest can open Squads, the perk trees and O.C.I. with **Look around (view only)** in the Co-op panel. It is view only: every button that would change the campaign does nothing. It ends when you turn it off, or when the host starts a mission or an event.
+
+### Fixed
+
+- Log sharing: a "yes" now counts only on the PC it was given on. Before, a copied settings file could carry one player's yes to a friend's PC, and that log was shared without asking. If you had said yes, you are asked once more.
+- The host's "one player at a time" setting now holds for everyone in the session. If it differed between PCs, they could show different players as acting.
+- A name changed in a settings menu or in the settings file now reaches the other players too.
+- After FIX DESYNC or a rejoin, a player could load forever if a drone had been deployed earlier in the battle and its squad had died since, or if the deployment placed nothing.
+- STOP WAITING at the start of a mission: the turn no longer goes to the player who is still loading. They are brought into the battle properly when they are ready.
+- A player whose reload failed twice no longer gets the turn; their squads sit out until they are brought back in with FIX DESYNC.
+- While the host resumed a saved battle, the other player could briefly see a "Round desync" banner.
+- A unit can no longer board something that does not take passengers when the players' boards differ.
+- The host refuses messages that only a host may send, so a faulty or altered game cannot change the session.
+
+## v5.5.8 - 2026-12-30 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Added
+
+- **Shared logs.** The mod asks each player once whether to share their co-op log with the players in the session. Nothing is sent before you answer, and you can change it in the Co-op panel. Passwords, IP addresses, Steam IDs, e-mail addresses, Windows user names and PC names are masked before anything is sent. Player names are not.
+- **SAVE BUG REPORT** in the Co-op panel makes one zip in `UserData\MenaceCoop_Logs\` with your log and the logs of every player who shares.
+- The log records whose turn each PC thinks it is, every resync, and every refused order with the reason.
+
+### Fixed
+
+- With 3-4 players, the battle goes on after FIX DESYNC or a rejoin only when every player being reloaded is in. It could go on early, leaving squads on different tiles.
+- A player who drops and rejoins always gets their own squads and place back. Their squads could go to the host for good, with the PCs disagreeing on whose they are.
+- After STOP WAITING the others play on: the turn no longer goes to the player who is still loading, and their squads sit out until they are in.
+- Two players pressing FIX DESYNC at the same time could leave one of them paused for good.
+- A reload that fails is tried once more by itself, so a player is not left with their squads in the spawn area.
+- A slow PC is no longer given up on after a fixed time. The wait ends when the player is in, fails or leaves, or when the host presses STOP WAITING.
+- FIX DESYNC also works when the players' maps differ.
+
+### Changed
+
+- In-game settings menus no longer list the developer settings, the install id and the settings version. They stay in `UserData\MelonPreferences.cfg` and your values are kept. No settings menu is needed.
+
 ## v5.5.7 - 2026-12-26 - MENACE v0.8.2
 
 Everyone in the session must update: players on different mod versions are refused.

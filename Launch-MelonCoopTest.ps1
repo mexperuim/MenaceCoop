@@ -39,6 +39,12 @@ param(
     # messages this long (+ up to -JitterMs random). Round trip ~ 2x LatencyMs.
     [int]$LatencyMs = 0,
     [int]$JitterMs = 0,
+    # Shared logs (SharedLog.cs): yes | no | ask for all rigs; -ShareLogM3 differs on M3.
+    # -SharedLogTest adds made-up private details, a flood and a bug report.
+    [ValidateSet("yes", "no", "ask")][string]$ShareLog = "yes",
+    [ValidateSet("", "yes", "no", "ask", "copied")][string]$ShareLogM3 = "",
+    [switch]$SharedLogTest,
+    [switch]$SameName,      # every player has the same name (#115)
     # Which testsave\<name>.save the harness starts from (copied into the
     # rigs' UserData as coop_test.save): coop_start or coop_mid, made on the current
     # game version. Anything older (building_test, pirate_test, alien_test) needs -OldSave.
@@ -49,7 +55,7 @@ param(
     [ValidateRange(2, 4)][int]$Players = 2,
     # DebugSync harness scenario: all | vip | none ("none" = clean mission, for
     # AutoCombat capture tests -- the injected enemy changes the fight).
-    [ValidatePattern("^(none|revive|structure|reload|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg)(,(revive|structure|reload|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg))*$")][string]$Scenario = "none",
+    [ValidatePattern("^(none|sameid|oldid|halfopen|tamper|browse|verylate|loadfail|stopwait|startlate|turnsoff|deploydeath|revive|structure|reload|slowguest|midturn|catchfail|noretry|fixboth|fixafter|oldhold|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg)(,(sameid|oldid|halfopen|tamper|browse|verylate|loadfail|stopwait|startlate|turnsoff|deploydeath|revive|structure|reload|slowguest|midturn|catchfail|noretry|fixboth|fixafter|oldhold|battlesave|rejoin|rejoinlate|rejoin2|rejoinmany|rename|spectator|oci|grenades|drones|dronegrant|strike|ocimix|wreck|queen|rout|prout|perks|gpanic|pass|mbt|defect|collapse|acid|fire|perkfire|mgburst|rally|bunker|moddmg))*$")][string]$Scenario = "none",
     # Sized for this machine: three 1920x1080 monitors, 1040px of working height
     # each. 1600x900 leaves room for the title bar and to grab the window, and is
     # meant to be dragged onto a monitor of its own rather than tiled beside the
@@ -174,6 +180,13 @@ if ($coopPort -ne 27555) { Write-Host "Port 27555 is reserved by Windows -- usin
 # sections and leaves anything else in the file alone.
 function Set-CoopPrefs($install, $mode, $name) {
     $path = Join-Path $install "UserData\MelonPreferences.cfg"
+    # A "yes" holds only with this PC's own mark (SharedLog.ThisPc); "copied" = the mark of another PC.
+    $id = [guid]::NewGuid().ToString("N")
+    $share = if ($ShareLogM3 -and $install -eq $g2) { $ShareLogM3 } else { $ShareLog }
+    $who = if ($share -eq "copied") { "OTHER-PC|friend" } else { "$([Environment]::MachineName)|$([Environment]::UserName)" }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $mark = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$who|$id")), 0, 8).Replace("-", "")
+    if ($share -eq "copied") { $share = "yes" }
     $ours = @(
         "[MenaceCoop_Network]"
         "Mode = `"$mode`""
@@ -184,6 +197,9 @@ function Set-CoopPrefs($install, $mode, $name) {
         # Direct IP needs a session password (CoopAuth.cs). Rig-only test value;
         # -GuestPassword gives the guest a different one to test the refusal.
         "SessionPassword = `"$(if ($mode -eq 'Guest' -and $GuestPassword) { $GuestPassword } else { 'rig-test-password' })`""
+        "ShareLog = `"$share`""
+        "ShareLogPc = `"$(if ($share -eq 'yes') { $mark })`""
+        "InstallId = `"$id`""
         ""
         "[MenaceCoop_Dev]"
         "SelfTestTrace = true"
@@ -204,6 +220,7 @@ function Set-CoopPrefs($install, $mode, $name) {
         "SelfTestMaxRounds = $MaxRounds"
         "SelfTestPlayers = $Players"
         "SelfTestLoopMissions = $(if ($Loop) { 'true' } else { 'false' })"
+        "SharedLogTest = $(if ($SharedLogTest) { 'true' } else { 'false' })"
         "SimLatencyMs = $LatencyMs"
         "SimJitterMs = $JitterMs"
         ""
@@ -253,10 +270,10 @@ foreach ($i in $all) {
     Clear-RigLog $i
 }
 
-Set-CoopPrefs $h "Host" "M1-host"
-Set-CoopPrefs $g "Guest" "M2-guest"
-if ($Players -ge 3) { Set-CoopPrefs $g2 "Guest" "M3-guest" }
-if ($Players -ge 4) { Set-CoopPrefs $g3 "Guest" "M4-guest" }
+Set-CoopPrefs $h "Host" "$(if ($SameName) { 'Sixteen Letters!' } else { 'M1-host' })"
+Set-CoopPrefs $g "Guest" "$(if ($SameName) { 'Sixteen Letters!' } else { 'M2-guest' })"
+if ($Players -ge 3) { Set-CoopPrefs $g2 "Guest" "$(if ($SameName) { 'Sixteen Letters!' } else { 'M3-guest' })" }
+if ($Players -ge 4) { Set-CoopPrefs $g3 "Guest" "$(if ($SameName) { 'Sixteen Letters!' } else { 'M4-guest' })" }
 Write-Host "Settings written (host=MenaceM1, guest=MenaceM2$(if ($Players -ge 3) { ', guest2=MenaceM3' })$(if ($Players -ge 4) { ', guest3=MenaceM4' }), AutoPlay=$AutoPlay)." -ForegroundColor DarkGray
 
 Write-Host "Starting HOST (MenaceM1)..." -ForegroundColor Cyan

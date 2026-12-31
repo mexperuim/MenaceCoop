@@ -36,6 +36,9 @@ internal sealed class Link
     internal volatile bool Refused;     // different game build (VersionGate): not a player, about to be closed
     internal string Remote = "?";
     internal ulong SteamId;             // Steam P2P link (no socket); 0 for TCP
+#if COOP_DEVTOOLS
+    internal volatile bool HalfOpen;
+#endif
     internal long GreetedAt;            // Steam: when our last hello went out (CoopNet.PumpSteamHost); 0 = with the link
 }
 
@@ -88,6 +91,12 @@ internal static class HostLinks
     {
         link.SteamId = 0;
         Drop(link, false);
+    }
+
+    // Another connection of a player who is here again on a new one.
+    internal static void Retire(Link link)
+    {
+        if (link.SteamId != 0) ReplaceSteam(link); else Drop(link, false);
     }
 
     internal static Link BySeat(int seat) { lock (_lock) { foreach (var l in _links) if (l.Up && l.Seat == seat) return l; } return null; }
@@ -239,8 +248,26 @@ internal static class HostLinks
         {
             if (!stale(gen)) Plugin.Logger.LogWarning($"[NET] Link {link.Id} (seat {link.Seat}) ended: {e.Message}");
         }
+        DevHalfOpen(link);
         Drop(link, stale(gen));
     }
+
+    // Dev scenario "halfopen": the host learns 90 s late that a connection is dead,
+    // as with a pulled cable. The first time only.
+    [System.Diagnostics.Conditional("COOP_DEVTOOLS")]
+    private static void DevHalfOpen(Link link)
+    {
+#if COOP_DEVTOOLS
+        if (link.Seat <= 0 || !DebugSync.Has("halfopen") || Interlocked.Exchange(ref _halfOpened, 1) != 0) return;
+        link.HalfOpen = true;
+        Plugin.Logger.LogWarning($"[DEBUG] scenario halfopen: link {link.Id} (seat {link.Seat}) is dead, but counts as alive for 90 s");
+        for (int i = 0; i < 90 && link.Up; i++) Thread.Sleep(1000);
+        link.HalfOpen = false;
+#endif
+    }
+#if COOP_DEVTOOLS
+    private static int _halfOpened;
+#endif
 
     private static void WriteLoop(int gen, Link link, Func<int, bool> stale)
     {
@@ -262,18 +289,25 @@ internal static class HostLinks
         {
             if (!stale(gen)) Plugin.Logger.LogWarning($"[NET] Link {link.Id} write ended: {e.Message}");
         }
+#if COOP_DEVTOOLS
+        while (link.HalfOpen && link.Up) Thread.Sleep(200);
+#endif
         Drop(link, stale(gen));
     }
 
     private static void Drop(Link link, bool quiet)
     {
         bool was;
-        lock (_lock) { was = link.Up; link.Up = false; _links.Remove(link); }
+        lock (_lock)
+        {
+            was = link.Up; link.Up = false; _links.Remove(link);
+            // Under the lock: whoever sees the seat free also finds the loss booked.
+            if (was && !quiet && link.Seat > 0) Peers.NoteLost(link.Seat);
+        }
         try { link.Client?.Close(); } catch { }
         if (link.SteamId != 0) CoopNet.CloseSteamSession(link.SteamId);
         if (!was || quiet) return;
         Plugin.Logger.LogInfo($"[NET] Player {link.Seat + 1} (link {link.Id}) disconnected -- {Count} client(s) left");
         CoopNet.NoteLinksChanged();
-        if (link.Seat > 0) Peers.NoteLost(link.Seat);
     }
 }

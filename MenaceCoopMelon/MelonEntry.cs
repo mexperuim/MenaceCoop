@@ -43,7 +43,7 @@ public class Plugin : MelonMod
     // than restarted, so a version number never means two different things. The
     // BepInEx build stays frozen at 3.14.0 as the last of its line. v5 is
     // reserved for more than two players (user, 2026-09-27).
-    public const string PluginVersion = "5.5.7";   // v5: 2-4 players (user 2026-10-04: release as v5)
+    public const string PluginVersion = "5.6.0";   // v5: 2-4 players (user 2026-10-04: release as v5)
     internal static string ReportedVersion = PluginVersion;   // what partners are told; only -coop_fakemodver (dev builds) changes it
 
     internal static LogShim Logger;
@@ -79,12 +79,15 @@ public class Plugin : MelonMod
     internal static MelonPreferences_Entry<string> InstallId;
     internal static MelonPreferences_Entry<int> MaxPlayers;
     internal static MelonPreferences_Entry<bool> AllowDifferentModVersions;
+    internal static MelonPreferences_Entry<string> ShareLog;
+    internal static MelonPreferences_Entry<string> ShareLogPc;
     internal static MelonPreferences_Entry<bool> ShareCursor;
     internal static MelonPreferences_Entry<bool> ShareLine;
     internal static MelonPreferences_Entry<bool> ShowPartnerCursor;
     internal static MelonPreferences_Entry<bool> ShowPartnerLine;
     internal static MelonPreferences_Entry<bool> ShowOwnerLabels;
     internal static MelonPreferences_Entry<bool> SelfTestLoopMissions;
+    internal static MelonPreferences_Entry<bool> SharedLogTest;
     internal static MelonPreferences_Entry<bool> SteamLobbyProbe;
     // Dev builds only (read by NetLag): simulated network delay on received messages.
     internal static MelonPreferences_Entry<int> SimLatencyMs, SimJitterMs;
@@ -140,10 +143,10 @@ public class Plugin : MelonMod
         var main = MelonPreferences.CreateCategory(CatMain, "MenaceCoop");
         var net = MelonPreferences.CreateCategory(CatNet, "MenaceCoop - Network");
         var ui = MelonPreferences.CreateCategory(CatUI, "MenaceCoop - UI");
-        var dev = MelonPreferences.CreateCategory(CatDev, "MenaceCoop - Dev");
+        var dev = MelonPreferences.CreateCategory(CatDev, "MenaceCoop - Dev", is_hidden: true);
 
         ConfigWrittenBy = main.CreateEntry(InstallHygiene.WrittenByKey, PluginVersion, InstallHygiene.WrittenByKey,
-            "Which MenaceCoop version last wrote these settings. Used to warn when settings were carried over from an older install -- a value already present in MelonPreferences.cfg is never replaced by a changed default.");
+            "Which MenaceCoop version last wrote these settings. Used to warn when settings were carried over from an older install -- a value already present in MelonPreferences.cfg is never replaced by a changed default.", is_hidden: true);
 
         ModeSetting = net.CreateEntry("Mode", "Off", "Mode",
             "Auto-start role on launch: Off (use the in-game panel), Host, Guest");
@@ -158,9 +161,9 @@ public class Plugin : MelonMod
         PlayerName = net.CreateEntry("PlayerName", "", "PlayerName",
             "The name other players see for you. Empty = \"Player N\".");
         MaxPlayers = net.CreateEntry("MaxPlayers", 8, "MaxPlayers",
-            "Host only: most players in a session, the host included (2-8). Default 8 (user 2026-10-02).");
+            "Host only: most players in a session, the host included (2-8). Default 8.");
         InstallId = net.CreateEntry("InstallId", "", "InstallId",
-            "Generated on first launch; lets the host give you your own squads back when you rejoin. Leave it alone -- and do not copy it to another install.");
+            "Generated on first launch; lets the host give you your own squads back when you rejoin. Leave it alone -- and do not copy it to another install.", is_hidden: true);
         if (string.IsNullOrWhiteSpace(InstallId.Value))
         {
             InstallId.Value = Guid.NewGuid().ToString("N");
@@ -184,7 +187,7 @@ public class Plugin : MelonMod
         ManualTurnEnd = main.CreateEntry("ManualTurnEnd", true, "ManualTurnEnd",
             "While connected, player units never end their turn automatically (AP exhausted / after attacking) -- only the explicit End Turn or Skip commands end a unit's turn. Auto-ends fired at engine-dependent moments and were a desync source.");
         SequentialPhases = main.CreateEntry("SequentialPlayerPhases", true, "SequentialPlayerPhases",
-            "One human acts per player activation: while the player faction is active only the controlling player may issue orders, and control passes to the other when their unit finishes. This matches the engine, which alternates one player activation with one AI activation. Turn off to let both players act at once (the original free-for-all, and the root of most ordering desyncs).");
+            "One human acts per player activation: while the player faction is active only the controlling player may issue orders, and control passes to the other when their unit finishes. This matches the engine, which alternates one player activation with one AI activation. While connected the host's setting holds for everybody. Turn off to let both players act at once (the original free-for-all, and the root of most ordering desyncs).");
         // NO INTRO SKIP IN CO-OP (user, 2026-09-27): the intro skip moved to
         // MenaceIntroSkip, which owns it and its fix for content mods (BUGS #30).
         // MenaceIntroSkip >= 2.3.0 stands down only while the type
@@ -197,6 +200,10 @@ public class Plugin : MelonMod
             "AUTO COMBAT: the mod fights YOUR squads for you -- advance to cover, shoot the toughest target in range, use support skills, end the turn. It only ever controls your own units, so you and your partner can each choose independently. Take over at any time: any click or key press pauses it briefly. Basic tactics, not a clever general.");
         AllowDifferentModVersions = net.CreateEntry("AllowDifferentModVersions", false, "AllowDifferentModVersions",
             "Connect even when the other player has a different version of this mod. Off: the connection is refused and both players are told who must update. On: you connect with a red warning, and the two of you can get different maps. Both players need it on. It does not cover different versions of the game itself.");
+        ShareLog = net.CreateEntry("ShareLog", "ask", "ShareLog",
+            "While connected, send this game's co-op log to the other players in the session, so one bug report covers every PC. Passwords, IP addresses, Steam IDs, the Windows user name and the PC's name are masked before anything is sent. ask: the game asks once (default; nothing is sent before a yes). yes / no: your choice. A yes counts only on the PC it was given on.");
+        ShareLogPc = net.CreateEntry("ShareLogPc", "", "ShareLogPc",
+            "Which PC the yes for ShareLog was given on. Leave it alone.", is_hidden: true);
         LockGameSpeed = main.CreateEntry("LockGameSpeed", true, "LockGameSpeed",
             "Force normal (1x) movement/animation speed while connected. Speeding up changes animation and event timing, so reaction fire and interrupts resolve at different moments on each machine -- a known desync source.");
         StallRecoverySeconds = main.CreateEntry("StallRecoverySeconds", 180f, "StallRecoverySeconds",
@@ -257,11 +264,23 @@ public class Plugin : MelonMod
             "Developer only. Hold every message received from the other players this many milliseconds before acting on it, to test a slow connection on one machine. Both sides delay, so a round trip costs about twice this. 0 = off.");
         SimJitterMs = dev.CreateEntry("SimJitterMs", 0, "SimJitterMs",
             "Developer only. Add up to this many milliseconds of random extra delay per message on top of SimLatencyMs (arrival order is kept, as on a real connection). 0 = off.");
+        SharedLogTest = dev.CreateEntry("SharedLogTest", false, "SharedLogTest",
+            "Developer only. Tests the shared logs: a line of made-up private details, a flood, and a bug report.");
         SteamLobbyProbe = dev.CreateEntry("SteamLobbyProbe", false, "SteamLobbyProbe",
             "Developer only. At the title screen, open a Steam lobby by itself, log what Steam answers (lobby id, members, callbacks), then close it again.");
         SteamSelfTest = dev.CreateEntry("SteamSelfTest", false, "SteamSelfTest",
             "Developer only. Lets two game windows on ONE Steam account connect to each other over Steam (lobby and all), told apart by network channel. Both windows need it on. Never needed by players.");
 #endif
+
+        // Hidden = settings menus leave them out and do not reset them. They stay in
+        // MelonPreferences.cfg, are read as before, and can still be edited there.
+        // Entry by entry as well: a menu may look at the entry and not at its category.
+        foreach (var e in dev.Entries) e.IsHidden = true;
+        int hidden = 0, shown = 0;
+        foreach (var c in new[] { main, net, ui, dev })
+            foreach (var e in c.Entries)
+                if (c.IsHidden || e.IsHidden) hidden++; else shown++;
+        Logger.LogInfo($"Settings: {shown} for players, {hidden} hidden from settings menus (InstallId hidden: {InstallId.IsHidden}, Dev hidden: {dev.IsHidden}).");
 
         // -coop_* launch arguments (dev rigs only) override the cfg for this run.
         LaunchArgs.Apply();
@@ -296,7 +315,7 @@ public class Plugin : MelonMod
             typeof(EquipmentPatches), typeof(PrepPortraits), typeof(DeploySyncPatches),
             typeof(SpawnPatches),
             typeof(AiPatches),
-            typeof(StrategyMirrorPatches), typeof(InitialLeadersPatches),
+            typeof(StrategyMirrorPatches), typeof(GuestBrowsePatches), typeof(InitialLeadersPatches),
             typeof(TurnControlPatches),
             typeof(UiAutopilotPatches), typeof(LegacySaveNoticePatches), typeof(TestSaveLogPatches),
 #if COOP_DEVTOOLS
@@ -452,10 +471,12 @@ internal sealed class LogShim
 {
     private readonly MelonLogger.Instance _log;
     public LogShim(MelonLogger.Instance log) { _log = log; }
-    public void LogInfo(object msg) => _log.Msg(msg?.ToString());
-    public void LogMessage(object msg) => _log.Msg(msg?.ToString());
-    public void LogDebug(object msg) => _log.Msg(msg?.ToString());
-    public void LogWarning(object msg) => _log.Warning(msg?.ToString());
-    public void LogError(object msg) => _log.Error(msg?.ToString());
-    public void LogFatal(object msg) => _log.Error(msg?.ToString());
+    public void LogInfo(object msg) => Info(msg?.ToString());
+    public void LogMessage(object msg) => Info(msg?.ToString());
+    public void LogDebug(object msg) => Info(msg?.ToString());
+    public void LogWarning(object msg) { string s = msg?.ToString(); _log.Warning(s); SharedLog.Line("[WARNING] ", s); }
+    public void LogError(object msg) => Error(msg?.ToString());
+    public void LogFatal(object msg) => Error(msg?.ToString());
+    private void Info(string s) { _log.Msg(s); SharedLog.Line("", s); }
+    private void Error(string s) { _log.Error(s); SharedLog.Line("[ERROR] ", s); }
 }

@@ -434,7 +434,7 @@ internal static class UiAutopilot
         if (_rotateAfterLoad) RotateMission();
         if (_needStrategyScreen && ReturnToStrategy(screen)) return;
 #if COOP_DEVTOOLS
-        if (LateOrders.HoldScreen) return;
+        if (LateOrders.HoldScreen || BrowseTest.HoldHost) return;
 #endif
         if (AbandonIfDragging()) return;
 
