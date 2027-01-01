@@ -192,7 +192,11 @@ internal static class SpawnScenarios
     {
         get
         {
-            if (_strafeShots >= 2 || !DebugSync.Has("strafe") || CoopNet.Mode == CoopMode.Host || !TurnControl.IsMyTurn) return false;
+            if (DebugSync.Has("rotate") && CoopNet.Mode == CoopMode.Host && TurnControl.IsMyTurn
+                && !(_rotStep >= 4 && _rotRound == (TacticalManager.Get()?.GetRound() ?? 0)))
+                return (TacticalManager.Get()?.GetRound() ?? 0) is 2 or 3;
+            bool tiles = DebugSync.Has("tiles") && _tileStep < TileSkills.Length * 2;
+            if ((!tiles && (_strafeShots >= 2 || !DebugSync.Has("strafe"))) || CoopNet.Mode == CoopMode.Host || !TurnControl.IsMyTurn) return false;
             int round = TacticalManager.Get()?.GetRound() ?? 0;
             if (round < 2) return false;
             if (round != _strafeHoldRound) { _strafeHoldRound = round; _strafeHoldUntil = Time.realtimeSinceStartup + 30f; }
@@ -245,17 +249,8 @@ internal static class SpawnScenarios
         if (enemy == null) { Plugin.Logger.LogInfo("[DEBUG] scenario strafe: no enemy it can hit"); SpawnNear(_strafer, "enemy.pirate_outcasts", 5, 7, "strafe"); _strafeAt = now + 5f; return; }
         try
         {
+            var tiles = PickTiles(skill, from, enemy.GetLastTile(), out var pick);
             int want = skill.GetTemplate().SelectableTiles;
-            var pick = new Menace.States.SelectAoETilesAction(skill, from, enemy.GetLastTile());
-            var tiles = new Il2CppSystem.Collections.Generic.List<Tile>();
-            tiles.Add(enemy.GetLastTile());
-            while (tiles.Count < want)
-            {
-                Tile next = null;
-                foreach (var t in pick.GetValidTiles(tiles)) if (t != null && !tiles.Contains(t)) { next = t; break; }
-                if (next == null) break;
-                tiles.Add(next);
-            }
             int ap = _strafer.GetActionPoints();
             _strafeShots++;
             Plugin.Logger.LogInfo($"[DEBUG] scenario strafe: attack {_strafeShots} at '{DesyncDetector.TemplateNameOf(enemy)}' over {tiles.Count} of {want} tile(s)");
@@ -264,6 +259,103 @@ internal static class SpawnScenarios
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario strafe threw {e.GetType().Name}: {e.Message}"); }
         _strafeAt = now + 8f;
+    }
+
+    private static Il2CppSystem.Collections.Generic.List<Tile> PickTiles(Menace.Tactical.Skills.Skill skill, Tile from, Tile first, out Menace.States.SelectAoETilesAction pick)
+    {
+        pick = new Menace.States.SelectAoETilesAction(skill, from, first);
+        var tiles = new Il2CppSystem.Collections.Generic.List<Tile>();
+        tiles.Add(first);
+        while (tiles.Count < skill.GetTemplate().SelectableTiles)
+        {
+            Tile next = null;
+            foreach (var t in pick.GetValidTiles(tiles)) if (t != null && !tiles.Contains(t)) { next = t; break; }
+            if (next == null) break;
+            tiles.Add(next);
+        }
+        return tiles;
+    }
+
+    // "tiles": the other attacks on several picked tiles, one after the other, by a CLIENT's squad.
+    // Smoke and mines leave something on the ground, which every PC then logs (ReportPicked).
+    private static readonly string[] TileSkills = { "active.vehicle_smoke_launcher", "active.vehicle_ap_mine_thrower_launch_mines", "active.shoot_laser_strider", "active.mod.minigun_strafing" };
+    private static int _tileStep, _tileTries;     // step: 2 per attack (give it, use it)
+    private static float _tileAt;
+    private static void TileAttacks(TacticalManager tm)
+    {
+        float now = Time.realtimeSinceStartup;
+        if (now < _tileAt || !TurnControl.IsMyTurn) return;
+        _tileAt = now + 1f;
+        var a = First(PlayerUnits(tm, local: true, vehicles: false));
+        var at = a == null ? null : Pos(a);
+        if (at == null || a.IsTurnDone() || ContainerSync.IsContained(a)) return;
+        string id = TileSkills[_tileStep / 2];
+        if (_tileStep % 2 == 0)
+        {
+            if (_tileStep == 0) SpawnNear(a, "enemy.pirate_outcasts", 4, 6, "tiles");
+            DebugSync.EnsureSkillTemplatesLoaded();
+            DebugSync.Request($"grantskill|{at.Value.x}|{at.Value.y}|{id}");
+            _tileStep++; _tileTries = 0; _tileAt = now + 3f;
+            return;
+        }
+        if (!DebugSync.MakeActiveFirst(tm, a)) return;
+        try
+        {
+            var skill = a.GetSkills()?.GetSkillByID(id)?.TryCast<Menace.Tactical.Skills.Skill>();
+            if (skill != null && a.GetActionPoints() < skill.GetTemplate().ActionPointCost) { _strafeHoldUntil = 0f; return; }   // next round
+            var from = a.GetLastTile();
+            Tile first = null;
+            if (skill != null && skill.IsUsable())
+            {
+                foreach (var e in DesyncDetector.AllActors(tm))
+                    if (e != null && !e.IsDying() && !Ownership.IsKnownPlayerUnit(e) && !e.IsAlliedWithPlayer() && skill.IsUsableOn(e.GetLastTile(), from)) { first = e.GetLastTile(); break; }
+                for (int d = 2; first == null && d <= 4; d++)
+                    for (int x = -d; first == null && x <= d; x++)
+                        for (int y = -d; first == null && y <= d; y++)
+                        {
+                            if (Math.Max(Math.Abs(x), Math.Abs(y)) != d) continue;
+                            var t = Replication.GetTileAt(at.Value.x + x, at.Value.y + y);
+                            if (t != null && t.GetEntity() == null && skill.IsUsableOn(t, from)) first = t;
+                        }
+            }
+            if (first == null)
+            {
+                if (++_tileTries < 5) return;
+                Plugin.Logger.LogWarning($"[DEBUG] scenario tiles: '{id}' NOT TESTED (on the squad={skill != null}, usable={skill?.IsUsable()}, no tile)");
+                _tileStep++;
+                return;
+            }
+            var tiles = PickTiles(skill, from, first, out var pick);
+            _tileStep++; _tileAt = now + 7f;
+            Plugin.Logger.LogInfo($"[DEBUG] scenario tiles: '{id}' over {tiles.Count} of {skill.GetTemplate().SelectableTiles} tile(s), AP {a.GetActionPoints()}");
+            pick.OnSelectionCompleted(tiles);
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario tiles: '{id}' threw {e.GetType().Name}: {e.Message}"); if (_tileStep % 2 == 1) _tileStep++; }
+    }
+
+    private static readonly List<(float at, string skill, string tiles)> _picked = new();
+    internal static void NotePicked(string skill, string tiles)
+    {
+        if (!string.IsNullOrEmpty(tiles)) _picked.Add((Time.realtimeSinceStartup + 5f, skill, tiles));
+    }
+    private static void ReportPicked()
+    {
+        if (_picked.Count == 0 || Time.realtimeSinceStartup < _picked[0].at) return;
+        var (_, skill, tiles) = _picked[0];
+        _picked.RemoveAt(0);
+        var sb = new System.Text.StringBuilder();
+        foreach (var xy in tiles.Split(';'))
+        {
+            var p = xy.Split(':');
+            sb.Append($" {xy}=");
+            try
+            {
+                var fx = Replication.GetTileAt(int.Parse(p[0]), int.Parse(p[1]))?.GetEffects();
+                for (int i = 0; i < (fx?.Count ?? 0); i++) sb.Append($"{fx[i]?.GetTemplate()?.name}({fx[i]?.GetLifetime()})");
+            }
+            catch (Exception e) { sb.Append(e.GetType().Name); }
+        }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario tiles: on the ground after '{skill}':{sb}");
     }
 
     // "mark" (#85): an enemy beside a CLIENT's unit puts the target marking on it in the
@@ -376,6 +468,59 @@ internal static class SpawnScenarios
         Plugin.Logger.LogInfo($"[DEBUG] scenario crush: {gone} ground feature(s) flattened in round {tm.GetRound()}");
     }
 #endif
+    // "rotate" (#93): the host gets a tank and turns it the way a player does: mark a tile,
+    // cancel, mark the same tile, confirm. In round 2 as before the fix, from round 3 with it.
+    // Every PC logs the tank's facing and AP after each step; they have to be equal.
+    private const string Tank = "player_vehicle.cveh_heavy_tank", TurnSkill = "special.vehicle_rotation";
+    private static int _rotStep, _rotRound;
+    private static float _rotAt;
+    private static string _rotSeen;
+    private static void Rotate(TacticalManager tm, bool host)
+    {
+        VehicleTurn.OldWay = tm.GetRound() == 2;
+        Actor tank = null;
+        foreach (var x in DesyncDetector.AllActors(tm)) if (x != null && !x.IsDying() && DesyncDetector.TemplateNameOf(x) == Tank) { tank = x; break; }
+        if (tank != null)
+        {
+            string s = $"facing {(int)tank.GetDirection()} AP {tank.GetActionPoints()}";
+            if (s != _rotSeen) { _rotSeen = s; Plugin.Logger.LogInfo($"[DEBUG] scenario rotate: r{tm.GetRound()} oldway={VehicleTurn.OldWay} tank {s}"); }
+        }
+        float now = Time.realtimeSinceStartup;
+        if (!host || !TurnControl.IsMyTurn || now < _rotAt || tm.GetRound() > 3) return;
+        _rotAt = now + 2f;
+        if (tank == null)
+        {
+            var p = Pos(First(PlayerUnits(tm, local: true, vehicles: false)));
+            var t = p == null ? null : FreeTileNear(p.Value.x, p.Value.y, 2, 5)?.GetTilePos();
+            if (t == null) return;
+            DebugSync.EnsureSkillTemplatesLoaded();
+            DebugSync.Request($"spawn|{Tank}|{t.Value.x}|{t.Value.y}|Player");
+            _rotAt = now + 4f;
+            return;
+        }
+        if (_rotRound != tm.GetRound()) { _rotRound = tm.GetRound(); _rotStep = 0; }
+        if (_rotStep >= 4) return;
+        var at = Pos(tank);
+        if (at == null || !DebugSync.MakeActiveFirst(tm, tank)) return;
+        var skill = tank.GetSkills()?.GetSkillByID(TurnSkill)?.TryCast<Menace.Tactical.Skills.Skill>();
+        if (skill == null) { DebugSync.Request($"grantskill|{at.Value.x}|{at.Value.y}|{TurnSkill}"); _rotAt = now + 3f; return; }
+        try
+        {
+            if (_rotStep == 1) foreach (var h in skill.GetSkillEventHandlers()) h?.TryCast<Menace.Tactical.Skills.Effects.VehicleRotationHandler>()?.OnCancel();
+            else
+            {
+                // The tile behind or beside it, whichever it does not face.
+                int dx = _rotRound == 2 ? 1 : -1;
+                var tile = Replication.GetTileAt(at.Value.x + dx, at.Value.y) ?? Replication.GetTileAt(at.Value.x - dx, at.Value.y);
+                skill.Use(tile, Menace.Tactical.Skills.UsageParameter.Default);
+            }
+            string what = _rotStep switch { 0 => "marked", 1 => "cancelled", 2 => "marked again", _ => "confirmed" };
+            Plugin.Logger.LogInfo($"[DEBUG] scenario rotate: r{_rotRound} {what}, facing {(int)tank.GetDirection()} AP {tank.GetActionPoints()}");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario rotate: step {_rotStep} threw {e.GetType().Name}: {e.Message}"); }
+        _rotStep++;
+    }
+
     private static Actor First(IEnumerable<Actor> e) { foreach (var a in e) return a; return null; }
 
     private static bool PlayerPhase(TacticalManager tm)
@@ -401,12 +546,15 @@ internal static class SpawnScenarios
             if (DebugSync.Has("perkfire") && _done.Add("perkfire")) PerkFire(tm);
         }
 #if COOP_DEVTOOLS
+        ReportPicked();
         if (DebugSync.Has("mark")) Mark(tm);   // in every phase: the enemy does the marking
 #endif
         if (!PlayerPhase(tm)) return;
 #if COOP_DEVTOOLS
         if (DebugSync.Has("raze")) Raze(tm);
-        if (!host && DebugSync.Has("strafe")) Strafe(tm);
+        if (DebugSync.Has("rotate")) Rotate(tm, host);
+        if (!host && DebugSync.Has("tiles") && _tileStep < TileSkills.Length * 2) TileAttacks(tm);
+        else if (!host && DebugSync.Has("strafe")) Strafe(tm);
 #endif
         if (!host && DebugSync.Has("mgburst")) MgBurst(tm);
         if (DebugSync.Has("bunker")) Bunker(tm, host);

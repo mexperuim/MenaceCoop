@@ -19,6 +19,23 @@ internal static class RigShots
     private static bool _block, _ground;
     private static float _at, _next, _fpsFrom;
 
+    // A partner's attack as THIS screen shows it: the camera on its first tile, four pictures.
+    internal static void Watch(Il2CppMenace.Tactical.Tile t, string why)
+    {
+        if (!SelfTest.OnDevRig) return;
+        try { Il2CppMenace.Tactical.TacticalManager.Get()?.GetCamera()?.Focus(t); }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[SHOT] [DEVTOOLS] camera: {e.Message}"); }
+        MelonLoader.MelonCoroutines.Start(Series(why));
+    }
+    private static IEnumerator Series(string why)
+    {
+        foreach (float wait in new[] { 0.5f, 0.5f, 0.7f, 1.2f })
+        {
+            yield return new WaitForSecondsRealtime(wait);
+            MelonLoader.MelonCoroutines.Start(Take(why));
+        }
+    }
+
     internal static void Tick()
     {
         if (!SelfTest.OnDevRig) return;

@@ -2412,6 +2412,10 @@ internal static class Replication
         }
         if (list.Count == 0) return;
         skill.SelectedTiles = list;
+#if COOP_DEVTOOLS
+        SpawnScenarios.NotePicked(m.SkillId, m.Tiles);
+        if (DebugSync.Has("tiles") || DebugSync.Has("strafe")) RigShots.Watch(list[0], m.SkillId);
+#endif
         Plugin.Logger.LogInfo($"[SYNC] '{m.SkillId}' on {list.Count} picked tile(s) [{m.Tiles}]");
     }
 
@@ -4216,7 +4220,7 @@ internal static class Replication
                         // and the two machines' AP would drift apart.
                         var prm = (UsageParameter)m.Prm | UsageParameter.IgnoreUsabilityCheck;
                         SetPickedTiles(skill, m);
-                        bool used = skill.Use(target, prm);
+                        bool used = VehicleTurn.Replay(skill, actor, target) || skill.Use(target, prm);
                         // Use() can return false for a skill it DID run: a
                         // pirate chaingun's last salvo of the turn (r42, r46) came
                         // back false with its 20 AP charged. The AP spent is the
@@ -4242,9 +4246,7 @@ internal static class Replication
                     }
                     catch (Exception skillEx)
                     {
-                        // #93: the text, not just the type -- the first relayed
-                        // vehicle_rotation of a turn throws on every client and the
-                        // second one runs; the type alone never said why.
+                        // The text, not just the type: the type alone never says why (#93).
                         string why = (skillEx.Message ?? "").Replace("\r", " ").Replace("\n", " | ");
                         if (why.Length > 400) why = why.Substring(0, 400);
                         Plugin.Logger.LogWarning(
@@ -4938,6 +4940,7 @@ internal static class ReplicationPatches
         catch { }
         var actorTile = skillActor?.GetLastTile();
         if (actorTile == null || _targetTile == null) return;
+        if (VehicleTurn.IsMark(__instance, skillActor, _targetTile)) return;   // #93: nothing happened yet
         var (ax, ay) = TilePos(actorTile);
         var (tx, ty) = TilePos(_targetTile);
         Replication.AcquireActionLock();
@@ -4950,6 +4953,9 @@ internal static class ReplicationPatches
         try { msg.Ap = skillActor.GetActionPoints(); } catch { }
         try { if (__instance.HasLimitedUses()) msg.SkUses = __instance.GetUses(); } catch { }
         msg.Tiles = Replication.PickedTiles(__instance);
+#if COOP_DEVTOOLS
+        SpawnScenarios.NotePicked(msg.SkillId, msg.Tiles);
+#endif
         Replication.StampIds(msg, __instance.GetActor());
         GuestReload.NoteSkill(msg, skillActor);   // host: a summon it causes is journaled (#62)
         CoopNet.Send(msg);
