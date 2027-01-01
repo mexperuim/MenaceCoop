@@ -38,6 +38,7 @@ namespace MenaceCoop;
 //   -coop_oldsteam              the Steam handshake as 5.4.1 had it, to show a fault (dev builds)
 //   -coop_uptime DAYS           pretend Windows has been up this much longer (dev builds; Steam handshake clock)
 //   -coop_losehello             host: our pings and first hello never arrive (dev builds)
+//   -coop_playerswitch          the harness opens the battle, then auto combat's own switch fights it (dev builds)
 //   -coop_droplink SECONDS      host: lose the player's link once, without the player noticing (dev builds)
 //   -coop_run ID                tag for this start, repeated in the [SAVEGUARD] OK line
 //
@@ -132,6 +133,11 @@ internal static class LaunchArgs
                 case "-coop_prepfirst":
 #if COOP_DEVTOOLS
                     Plugin.ModeSetting.Value = "Off"; MapLab.PrepFirst = true; Note("[DEVTOOLS] prep before hosting");
+#endif
+                    break;
+                case "-coop_playerswitch":
+#if COOP_DEVTOOLS
+                    MapLab.PlayerSwitch = true; Note("[DEVTOOLS] the player's auto combat switch fights the battle");
 #endif
                     break;
                 case "-coop_alone":

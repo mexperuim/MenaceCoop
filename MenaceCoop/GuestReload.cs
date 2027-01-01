@@ -180,6 +180,14 @@ internal static class GuestReload
         return true;
     }
 
+    // Host, outside a replay: for the clients now and for one that rejoins later.
+    internal static void JournalAndSend(CoopMsg m)
+    {
+        if (CoopNet.Mode != CoopMode.Host || _replaying || LocalCatchingUp) return;
+        AddToJournal(m);
+        if (CoopNet.Connected) CoopNet.Send(m);
+    }
+
     private static void AddToJournal(CoopMsg m)
     {
         var tm = TacticalManager.Get();
@@ -237,7 +245,9 @@ internal static class GuestReload
         if (tm == null || tm.GetRound() < 1) return;   // map generation / deployment
         var (x, y) = ReplicationPatches.TilePos(tile);
         var p = hc.m_Position;
-        AddToJournal(new CoopMsg { T = "hcrm", TX = x, TY = y, CX = p.x, CY = p.z, Prm = mirror ? 1 : 0 });
+        var msg = new CoopMsg { T = "hcrm", TX = x, TY = y, CX = p.x, CY = p.z, Prm = mirror ? 1 : 0 };
+        AddToJournal(msg);
+        if (CoopNet.Connected) CoopNet.Send(msg);
         Plugin.Logger.LogInfo($"[COVER] Half-cover removed at ({x},{y}) -- journaled");
     }
 
@@ -250,7 +260,9 @@ internal static class GuestReload
         var tm = TacticalManager.Get();
         if (tm == null || tm.GetRound() < 1) return;
         var (x, y) = ReplicationPatches.TilePos(f.Tile);
-        AddToJournal(new CoopMsg { T = "featrm", TX = x, TY = y });
+        var msg = new CoopMsg { T = "featrm", TX = x, TY = y };
+        AddToJournal(msg);
+        if (CoopNet.Connected) CoopNet.Send(msg);
         Plugin.Logger.LogInfo($"[COVER] Ground feature removed at ({x},{y}) -- journaled");
     }
 
@@ -419,6 +431,19 @@ internal static class GuestReload
         Plugin.Logger.LogInfo($"[RELOAD] Summon landed ({_deploying.Count} still to come; {(at >= 0 ? "awaited" : "not awaited")}, deployer {(busy ? "busy" : "not busy")})");
     }
 
+    // GUEST: COVER SHOT AWAY IS THE HOST'S ROLL (#70b). Which fence a burst breaks is
+    // random on every machine: the host lost four tiles of cover, one client lost the
+    // same four and the other none. The client breaks none itself (CoverJournalPatches)
+    // and removes what the host removed. HostSendsCover: a 5.6.0 host never says.
+    internal static bool HostSendsCover;
+
+    internal static void OnRemoteCoverRemoved(CoopMsg m)
+    {
+        if (CoopNet.Mode != CoopMode.Guest) return;
+        bool done = m.T == "hcrm" ? ReplayHalfCoverRemoval(m) : ReplayFeatureRemoval(m);
+        if (done) Plugin.Logger.LogInfo($"[COVER] Removed at ({m.TX},{m.TY}), as on the host ({m.T})");
+    }
+
     private static bool AfterFirstPass(CoopMsg b) => b.T == "setfac" || b.T == "dbg" || b.T == "skill";
 
     private static bool ReplayHalfCoverRemoval(CoopMsg m)
@@ -466,7 +491,7 @@ internal static class GuestReload
     internal static void NoteLateAtStart()
     {
         foreach (int x in Peers.SessionSeats())
-            if (x > 0 && Peers.IsConnected(x) && !Peers.IsReady(x)) _late.Add(x);
+            if (x > 0 && Peers.IsConnected(x) && !Peers.IsReady(x)) { _late.Add(x); OldBoard.Mark(x, "still loading"); }
         Plugin.Logger.LogWarning($"[RELOAD] The mission starts without seat(s) {string.Join(",", _late)}; they come in when they have loaded");
     }
 
@@ -648,6 +673,7 @@ internal static class GuestReload
         // The other clients pause too (the one rejoining ignores it by seat).
         if (target > 0) CoopNet.Send(new CoopMsg { T = "rjhold", Prm = target, Data = RejoiningName });
         // v5: un-ready only the client being reloaded; the others are still in.
+        foreach (int x in Peers.SessionSeats()) if (x > 0 && (target <= 0 || x == target)) OldBoard.Mark(x, "being reloaded");
         if (target > 0) Peers.Unready(target);
         else SessionSync.PartnerBattleConfirmed = false;
 
@@ -702,6 +728,7 @@ internal static class GuestReload
             T = "catchup", Prm = round, MIdx = tm.GetActiveFactionID(),
             Data = DesyncDetector.BuildSnapshotFor(tm)
         }, from);
+        OldBoard.CatchUpSent(from);
         Plugin.Logger.LogInfo($"[RELOAD] Player {from + 1} asked to catch up: sent {_journal.Count} journal entr{(_journal.Count == 1 ? "y" : "ies")} + round {round} + snapshot");
     }
 
@@ -770,6 +797,9 @@ internal static class GuestReload
     }
 
     // ---- GUEST: catch up ---------------------------------------------------
+#if COOP_DEVTOOLS
+    private static bool _devFrozen;
+#endif
     private enum Phase { Idle, WaitBattle, WaitSettle, WaitData, Rounds, Replay, Snapshot, Snapshot2 }
     private static Phase _phase = Phase.Idle;
     internal static bool GuestCatchingUp => _phase != Phase.Idle;
@@ -977,6 +1007,7 @@ internal static class GuestReload
     // CoopRunner tick.
     internal static void Tick()
     {
+        OldBoard.Tick();
         if (CoopNet.Mode == CoopMode.Host)
         {
             if ((HostActive || _late.Count > 0 || _failed.Count > 0) && CoopNet.Connected && TacticalManager.Get() == null) CancelLoading();
@@ -1029,6 +1060,20 @@ internal static class GuestReload
         switch (_phase)
         {
             case Phase.WaitSettle:
+#if COOP_DEVTOOLS
+                // Scenario "freezeload": player 3's PC freezes 5 s while the map is still empty.
+                if (!_local && !_devFrozen && Peers.LocalSeat == 2 && DebugSync.Has("freezeload"))
+                {
+                    _devFrozen = true;
+                    Plugin.Logger.LogWarning($"[DEBUG] scenario freezeload: frozen for 5 s at round {tm.GetRound()}");
+                    System.Threading.Thread.Sleep(5000);
+                }
+#endif
+                // The units spawn after the battle exists, and the engine opens round 1 right after.
+                // A PC whose loading froze for 4 s went on with an empty map: the round check then
+                // found no squad, the mission was lost there, and everybody waited for that player
+                // for good (run 3p-20261231-222642, player 3).
+                if (tm.GetRound() < 1) { _phaseAt = now; return; }
                 if (now - _phaseAt < 4f || !settled) return;
                 CoopNet.Send(new CoopMsg { T = "catchreq" });
                 Step(Phase.WaitData, "board settled; asked the host for its state");
@@ -1247,6 +1292,7 @@ internal static class GuestReload
                 return;
             }
         }
+        if (ok) OldBoard.Fresh(); else OldBoard.Failed();
         if (ok || newBoard) SessionSync.GuestReadyAfterCatchUp();
         CoopRunner.ShowDesyncWarning(ok ? "Battle reloaded from the host" : "Battle reload failed -- press FIX DESYNC to try again");
     }
@@ -1273,6 +1319,11 @@ internal static class CoverJournalPatches
         catch (Exception e) { Plugin.Logger.LogWarning($"[COVER] feature journal failed: {e.Message}"); }
     }
 
+    [HarmonyLib.HarmonyPatch(typeof(Il2CppMenace.Tactical.Skills.Effects.AttackHandler), nameof(Il2CppMenace.Tactical.Skills.Effects.AttackHandler.DestroyHalfCover))]
+    [HarmonyLib.HarmonyPrefix]
+    private static bool HostBreaksCover()
+        => !(CoopNet.Mode == CoopMode.Guest && CoopNet.Connected && GuestReload.HostSendsCover);
+
     // #66: whole-unit deaths for the reload journal. Own hook, NOT FleeSync's: that
     // one returns early under ApplyingRemote, which is how a client's kill reaches
     // the host. Prefix: IsDying() is still false here, so the death is new.
@@ -1290,6 +1341,7 @@ internal static class CoverJournalPatches
     [HarmonyLib.HarmonyPrefix]
     private static void JournalDeath(Actor __instance)
     {
+        DesyncDetector.LastDeathFrame = UnityEngine.Time.frameCount;
         try { GuestReload.NoteActorDeath(__instance); }
         catch (Exception e) { Plugin.Logger.LogWarning($"[RELOAD] death journal failed: {e.Message}"); }
     }

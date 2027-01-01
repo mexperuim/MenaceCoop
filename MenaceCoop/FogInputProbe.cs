@@ -33,7 +33,10 @@ internal static class FogInputProbe
             {
                 var p = u.GetCurrentProperties();
                 var t = u.GetLastTile().GetTilePos();
-                sb.Append($"P {Short(u)}@({t.x},{t.y}) v={p?.GetVision()} d={p?.GetDetection()}; ");
+                // #85: does the ENEMY know this unit, as this machine shows it to its player?
+                string seenBy = "?";
+                try { seenBy = $"{u.m_DetectedMask:X}/{u.m_DiscoveredMask:X} icon={(u.m_DetectionIcon != null ? 1 : 0)}"; } catch { }
+                sb.Append($"P {Short(u)}@({t.x},{t.y}) v={p?.GetVision()} d={p?.GetDetection()} by={seenBy}; ");
             }
             foreach (var e in actors)
             {

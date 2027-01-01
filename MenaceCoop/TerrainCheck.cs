@@ -120,7 +120,7 @@ internal static class TerrainCheck
         {
             string payload = Build(tm);
             if (payload == null) return;
-            CoopNet.Send(new CoopMsg { T = "terrain", Data = payload });
+            CoopNet.Send(new CoopMsg { T = "terrain", Data = payload, Prm = tm.GetRound() + 1 });
             var d = payload.Substring(payload.IndexOf('#') + 1).Split(',');
             Plugin.Logger.LogInfo("[TERRAIN] Sent map fingerprint: " + d[0] + "x" + d[1] + " tiles");
         }
@@ -141,9 +141,18 @@ internal static class TerrainCheck
         catch (Exception e) { Plugin.Logger.LogWarning("[LIGHT] read failed: " + e.Message); }
     }
 
-    internal static void OnRemote(string payload)
+    // _hostRound: round + 1 from the host, 0 from one that does not say (5.6.0).
+    private static int _hostRound;
+    private static float _since, _nextTry;
+    private const float Patience = 6f;
+
+    internal static void OnRemote(string payload, int hostRound)
     {
         LogLight();
+        _hostRound = hostRound;
+        GuestReload.HostSendsCover = hostRound > 0;
+        _since = UnityEngine.Time.realtimeSinceStartup;
+        _nextTry = 0f;
         if (!Plugin.CheckTerrain.Value) return;
         _pending = payload ?? "";
         _checkedThisBattle = false;
@@ -182,8 +191,30 @@ internal static class TerrainCheck
         if (tm == null) return;
         if (tm.Pointer != _lastTm) { _lastTm = tm.Pointer; Mismatched = false; }
 
+        float now = UnityEngine.Time.realtimeSinceStartup;
+        if (now < _nextTry) return;
+        _nextTry = now + 0.5f;
         string mine = Build(tm);
         if (string.IsNullOrEmpty(mine)) return;      // map not up yet
+
+        // NOT AT THE FIRST LOOK. A vehicle gives cover to the tiles around it, and the
+        // host's list can be here some ms before its new vehicle is (every "4 tiles
+        // differ" of 2026-12-31). Look again for a few seconds before saying anything.
+        if (mine != _pending && now - _since < Patience) return;
+        // Another round: this is still the board from before a resume or a rejoin. The
+        // host sends its map again once we are in.
+        if (mine != _pending && _hostRound > 0)
+        {
+            int round = -1;
+            try { round = tm.GetRound(); } catch { }
+            if (round + 1 != _hostRound)
+            {
+                Plugin.Logger.LogInfo($"[TERRAIN] Not compared: the host's map is from round {_hostRound - 1}, this board is in round {round}");
+                _checkedThisBattle = true;
+                _pending = null;
+                return;
+            }
+        }
 
         _checkedThisBattle = true;
         string theirs = _pending;

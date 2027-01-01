@@ -244,6 +244,86 @@ internal static class SpawnScenarios
         if (DebugSync.Has("bunker")) Bunker(tm, host);
         if (!host && DebugSync.Has("moddmg") && _done.Add("moddmg")) ModDmg(tm);
         if (host && DebugSync.Has("rally") && r >= 3) Rally(tm);
+        if (!host && DebugSync.Has("wrongtruck") && r >= 3) WrongTruck(tm);
+        if (host && DebugSync.Has("dot") && r >= 3 && _done.Add("dot")) Dot(tm);
+    }
+
+    // "dot" (#39): acid on every squad on the board, so its damage falls at each squad's turn
+    // end: on the host inside the replay of a guest's order, and, with "rally" or "gpanic",
+    // inside a skip the host held back. Compare the squads' HP and the hash on all logs.
+    private static void Dot(TacticalManager tm)
+    {
+        const string acid = "active.acid_damage_short";
+        DebugSync.EnsureSkillTemplatesLoaded();
+        int n = 0;
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            try
+            {
+                if (a == null || a.IsDying() || !Ownership.IsKnownPlayerUnit(a) || ContainerSync.IsContained(a)) continue;
+                if (!DesyncDetector.TemplateNameOf(a).StartsWith("player_squad.")) continue;
+                var p = Pos(a);
+                if (p == null) continue;
+                DebugSync.Request($"grantskill|{p.Value.x}|{p.Value.y}|{acid}");
+                n++;
+            }
+            catch { }
+        }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario dot: '{acid}' on {n} squad(s)");
+    }
+
+    // "wrongtruck" (#89), client: what a relayed Enter and the snapshot's repair do with a
+    // vehicle that takes no passengers. First through our own two paths (both must refuse),
+    // then the engine's bare Enter, as before 5.6.0, to see whether it boards it at all.
+    private static int _wtStep;
+    private static float _wtAt;
+    private static Actor _wtWho;
+    private static void WrongTruck(TacticalManager tm)
+    {
+        float now = UnityEngine.Time.realtimeSinceStartup;
+        if (_wtStep == 2 || now < _wtAt) return;
+        if (_wtStep == 1)
+        {
+            _wtStep = 2;
+            Plugin.Logger.LogInfo($"[DEBUG] scenario wrongtruck: 3 s after the engine's own Enter: '{DesyncDetector.TemplateNameOf(_wtWho)}' contained={ContainerSync.IsContained(_wtWho)}");
+            return;
+        }
+        Actor who = null, truck = null, carrier = null;
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            try
+            {
+                if (a == null || a.IsDying() || ContainerSync.IsContained(a)) continue;
+                string n = DesyncDetector.TemplateNameOf(a);
+                if (Ownership.IsKnownPlayerUnit(a) && Ownership.IsLocal(a) && n.StartsWith("player_squad.")) { who ??= a; continue; }
+                if (!n.Contains("vehicle") && !n.Contains("truck")) continue;
+                if (a.IsContainerForEntities()) carrier ??= a; else truck ??= a;
+            }
+            catch { }
+        }
+        if (who == null || truck == null) return;   // next round, perhaps
+        var tt = truck.GetLastTile();
+        var tp = Pos(truck).Value;
+        bool repair = ContainerSync.EnterTileLikeEngine(who, tt, DesyncDetector.TemplateNameOf(truck));
+        Replication.ApplyContainer(who, new CoopMsg { T = "move", CtX = tp.x, CtY = tp.y }, tt);
+        bool order = who.m_EnterContainerAfterMovement != null;
+        bool control = false;
+        if (carrier != null)
+        {
+            var cp = Pos(carrier).Value;
+            Replication.ApplyContainer(who, new CoopMsg { T = "move", CtX = cp.x, CtY = cp.y }, carrier.GetLastTile());
+            control = who.m_EnterContainerAfterMovement != null;
+        }
+        who.m_EnterContainerAfterMovement = null;
+        Plugin.Logger.LogInfo($"[DEBUG] scenario wrongtruck: '{DesyncDetector.TemplateNameOf(who)}' into '{DesyncDetector.TemplateNameOf(truck)}' ({tp.x},{tp.y}): repair={repair} order={order} (both must be False); "
+            + (carrier == null ? "no real carrier on the board" : $"real carrier '{DesyncDetector.TemplateNameOf(carrier)}' order={control} (must be True)"));
+        bool prev = Replication.ApplyingRemote, bare = false;
+        Replication.ApplyingRemote = true;
+        try { MovementAction act = MovementAction.Enter | MovementAction.Teleport; bare = who.MoveTo(tt, ref act, (MovementFlags)(1 | 2 | 4 | 8)); }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario wrongtruck: bare Enter threw {e.GetType().Name}"); }
+        finally { Replication.ApplyingRemote = prev; }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario wrongtruck: the engine's own Enter: {(bare ? "ACCEPTED" : "refused")}, contained={ContainerSync.IsContained(who)}");
+        _wtWho = who; _wtStep = 1; _wtAt = now + 3f;
     }
 
     private static void Acid(TacticalManager tm)

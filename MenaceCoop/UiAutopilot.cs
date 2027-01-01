@@ -434,7 +434,7 @@ internal static class UiAutopilot
         if (_rotateAfterLoad) RotateMission();
         if (_needStrategyScreen && ReturnToStrategy(screen)) return;
 #if COOP_DEVTOOLS
-        if (LateOrders.HoldScreen || BrowseTest.HoldHost) return;
+        if (LateOrders.HoldScreen || BrowseTest.HoldHost || WorkshopEventTest.HoldHost) return;
 #endif
         if (AbandonIfDragging()) return;
 
@@ -563,6 +563,8 @@ internal static class UiAutopilot
 #if COOP_DEVTOOLS
                 if (RigPhoto.PrepHold()) return;
 #endif
+                // A refused launch costs one of the presses, and they run out.
+                if (SessionSync.GuestStillLoading) return;
                 Press(prep?.m_StartMissionButton, "StartMission");
                 return;
             }

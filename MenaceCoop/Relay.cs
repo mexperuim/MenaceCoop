@@ -48,7 +48,9 @@ internal static class Relay
         "reload", "reloadstop", "catchup", "rjhold", "rjdone",
         "obj", "objprog", "reinfs", "setfac", "mend", "mloot", "dbg",
         "aioci", "ocitick", "ocisched", "ociupd",
-        "adie", "leave", "hcrm", "featrm",                              // journal only, never sent alone
+        "hcrm", "featrm",                                               // cover that is gone
+        "bleed",                                                        // a downed squad's rounds
+        "adie", "leave",                                                // journal only, never sent alone
     };
     private static readonly HashSet<string> _refused = new();
 
