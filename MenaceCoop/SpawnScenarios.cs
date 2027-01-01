@@ -861,7 +861,7 @@ internal static class SpawnScenarios
     // Host: give our Pike a rally skill; once Pike has it, break a client's squad
     // the way an enemy hit does (as gpanic) and rally it in the same step.
     private static int _rallyStep;
-    private static string _rallySkill;
+    private static string _rallySkill, _rallyBy;   // who got the skill: another squad does not have it
     private static void Rally(TacticalManager tm)
     {
         if (_rallyStep >= 3 || !TurnControl.IsMyTurn || (DebugSync.Has("bunker") && _bunkerStep < 9)) return;
@@ -875,7 +875,7 @@ internal static class SpawnScenarios
                 if (!Ownership.IsLocal(a) && n.StartsWith("player_squad.") && a.GetMorale() > 1f) victim ??= a;
                 // Any squad of the host's will do (it is granted the skill); Pike if he is
                 // one, as in building_test. New saves have other crews.
-                if (Ownership.IsLocal(a) && n.StartsWith("player_squad.") && !a.IsTurnDone() && (pike == null || n.Contains("pike"))) pike = a;
+                if (Ownership.IsLocal(a) && n.StartsWith("player_squad.") && !a.IsTurnDone() && (_rallyBy == null || n == _rallyBy) && (pike == null || n.Contains("pike"))) pike = a;
             }
             catch { }
         }
@@ -889,6 +889,7 @@ internal static class SpawnScenarios
             if (_rallySkill == null) { Plugin.Logger.LogWarning("[DEBUG] scenario rally: no rally skill by name -- see the list above"); _rallyStep = 3; return; }
             var pp = Pos(pike).Value;
             DebugSync.Request($"grantskill|{pp.x}|{pp.y}|{_rallySkill}");
+            _rallyBy = DesyncDetector.TemplateNameOf(pike);
             _rallyStep = 1;
             return;
         }
