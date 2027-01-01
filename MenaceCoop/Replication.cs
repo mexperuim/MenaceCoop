@@ -2366,6 +2366,52 @@ internal static class Replication
 
     internal static Tile GetTileAt(int x, int y) => GetTile(x, y);
 
+    // ATTACKS ON SEVERAL PICKED TILES (minigun strafing). The engine keeps the picked tiles
+    // on the skill itself and Use() names only the first one. Run without the list, the
+    // attack throws in Skill.ApplyToTile and does not play. So the list travels with the order.
+    internal static string PickedTiles(Skill skill)
+    {
+        try
+        {
+            if (skill?.GetTemplate()?.AoEType != SkillAoEType.SelectTilesOnUse) return null;
+            var tiles = skill.SelectedTiles;
+            if (tiles == null || tiles.Count == 0) return null;
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                if (tiles[i] == null) continue;
+                var p = tiles[i].GetTilePos();
+                if (sb.Length > 0) sb.Append(';');
+                sb.Append(p.x).Append(':').Append(p.y);
+            }
+            return sb.ToString();
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[SYNC] Reading the picked tiles failed: {e.Message}"); return null; }
+    }
+
+#if COOP_DEVTOOLS
+    private static bool _tilesSkipped;
+#endif
+    private static void SetPickedTiles(Skill skill, CoopMsg m)
+    {
+        if (string.IsNullOrEmpty(m.Tiles)) return;
+#if COOP_DEVTOOLS
+        // "strafe": the first attack is replayed as before the fix, the later ones with it.
+        if (DebugSync.Has("notilesfix") && !_tilesSkipped) { _tilesSkipped = true; Plugin.Logger.LogInfo($"[SYNC] dev: '{m.SkillId}' replayed WITHOUT its picked tiles [{m.Tiles}]"); return; }
+#endif
+        var list = new Il2CppSystem.Collections.Generic.List<Tile>();
+        foreach (var xy in m.Tiles.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var p = xy.Split(':');
+            if (p.Length != 2 || !int.TryParse(p[0], out int x) || !int.TryParse(p[1], out int y)) continue;
+            var t = GetTile(x, y);
+            if (t != null) list.Add(t);
+        }
+        if (list.Count == 0) return;
+        skill.SelectedTiles = list;
+        Plugin.Logger.LogInfo($"[SYNC] '{m.SkillId}' on {list.Count} picked tile(s) [{m.Tiles}]");
+    }
+
     // #4b: the unit holding skill `skillId` whose minion command (CommandMove /
     // CommandUseSkill handler) is bound to `minion` -- e.g. the squad that deployed
     // the wardog, for its strike. Null if none.
@@ -4166,6 +4212,7 @@ internal static class Replication
                         // NOT UsageParameter.Free -- that would skip the AP cost
                         // and the two machines' AP would drift apart.
                         var prm = (UsageParameter)m.Prm | UsageParameter.IgnoreUsabilityCheck;
+                        SetPickedTiles(skill, m);
                         bool used = skill.Use(target, prm);
                         // Use() can return false for a skill it DID run: a
                         // pirate chaingun's last salvo of the turn (r42, r46) came
@@ -4899,6 +4946,7 @@ internal static class ReplicationPatches
         // from it (see the "skill" case).
         try { msg.Ap = skillActor.GetActionPoints(); } catch { }
         try { if (__instance.HasLimitedUses()) msg.SkUses = __instance.GetUses(); } catch { }
+        msg.Tiles = Replication.PickedTiles(__instance);
         Replication.StampIds(msg, __instance.GetActor());
         GuestReload.NoteSkill(msg, skillActor);   // host: a summon it causes is journaled (#62)
         CoopNet.Send(msg);

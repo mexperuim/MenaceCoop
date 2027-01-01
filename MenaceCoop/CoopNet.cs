@@ -34,6 +34,7 @@ internal class CoopMsg
     public int TX { get; set; }        // target tile x
     public int TY { get; set; }        // target tile y
     public string SkillId { get; set; }
+    public string Tiles { get; set; }  // skill: the tiles picked for it, "x:y;x:y" (null = ordinary attack)
     public int Prm { get; set; }       // skill: UsageParameter / done: flag
     public int MoveAction { get; set; }
     public int MoveFlags { get; set; }
