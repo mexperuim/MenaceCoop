@@ -50,7 +50,9 @@ internal static class SuppressionSync
         if (actor == null) return;   // dead or gone here: nothing to pin
         float before, moraleBefore;
         try { before = actor.GetSuppression(); moraleBefore = actor.GetMorale(); } catch { return; }
-        bool supDiff = Math.Abs(before - m.Prm) >= 1f;
+        // Compare the rounded value, the one that is sent: with "less than 1 apart" the host kept
+        // 41.4 when 42 came in, and its next snapshot said 41 (kills-2027-01-01-133457 13:40:34).
+        bool supDiff = (int)Math.Round(before) != m.Prm;
         bool morDiff = m.Seed >= 0 && Math.Abs(moraleBefore - m.Seed) >= 1f;
         // Host's morale state rides along (see Send): apply number + state together.
         if (m.MoveFlags > 0 && m.Seed >= 0 && FleeSync.StateRelayEnabled)
