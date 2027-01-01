@@ -1,9 +1,16 @@
-﻿# MenaceCoop v5.6.1 (MelonLoader)
+﻿# MenaceCoop v5.6.2 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.6.2
+Everyone in the session must update.
+- Fixed: The battle could stand still for up to 3 minutes when enemy fire broke the morale of another player's squad that was already wavering. The squad now panics on both PCs and the turn goes on.
+- Fixed: A building destroyed by one player was missing from the other player's mission result. Both PCs now count it.
+- Fixed: On a PC that loads a battle slowly, the first enemy orders could be lost, and the battles drifted apart until the next resync.
+- Fixed: A unit that had just started to move could be put back on its old tile on the other PC for a moment.
 
 ## What's new in v5.6.1
 Everyone in the session must update.
@@ -11,7 +18,7 @@ Everyone in the session must update.
 - Fixed: A downed squad now bleeds out after the same number of rounds on every PC.
 - Fixed: After FIX DESYNC or a rejoin, orders given before the reload are no longer carried out on the new board.
 - Fixed: After FIX DESYNC or a rejoin, a player whose PC loads slowly could get an empty battle and a lost mission, and the others waited for that player without end.
-- Fixed: When the only squads left were panicked and belonged to a joined player, the battle stood still for minutes. It now goes on at once.
+- Fixed: When the only squads left were panicked and belonged to a joined player, the battle stood still for minutes. In most cases it now goes on at once.
 - Fixed: A battle stuck on an enemy or allied turn (PASS TURN grey for everybody) now moves on by itself: the host ends the stuck turn after the stall time in the settings (3 minutes by default).
 - Health jumping back for a moment after a hit should no longer happen: an older state from the host is now ignored. We could not make it happen on purpose, so tell us if you still see it.
 - Fixed: Enemy squads that had just left a truck could have more action points on one PC than on another.

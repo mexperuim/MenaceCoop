@@ -73,7 +73,12 @@ internal static class SuppressionSync
         try
         {
             if (supDiff) actor.SetSuppression(m.Prm);
+#if COOP_DEVTOOLS
+            // "quietpanic": the squad is the selected one when its morale breaks.
+            if (morDiff && m.Seed == 0 && DebugSync.Has("quietpanic") && Ownership.IsLocal(actor)) TacticalManager.Get()?.SetActiveActor(actor, false);
+#endif
             if (morDiff) actor.SetMorale(m.Seed);
+            if (morDiff) FleeSync.FinishOwnPanic(actor);
             // Keep FleeSync's copy of the host's morale current (#37).
             // The state follows the number, so store the state the NEW number gives:
             // keeping the old state made a later reassert force "Neutral" onto

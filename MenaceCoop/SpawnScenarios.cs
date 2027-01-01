@@ -152,6 +152,120 @@ internal static class SpawnScenarios
     }
 
 #if COOP_DEVTOOLS
+    // "raze": in round 2 every PC's first squad shoots down one empty building of its own
+    // (host the first, client the last) through the engine's damage path.
+    internal static void Raze(TacticalManager tm)
+    {
+        if (tm.GetRound() < 2 || Replication.SyncPauseActive || !_done.Add("raze")) return;
+        var mine = First(PlayerUnits(tm, local: true, vehicles: false)) ?? First(PlayerUnits(tm, local: true, vehicles: true));
+        var full = new HashSet<(int, int)>();
+        foreach (var a in DesyncDetector.AllActors(tm))
+            try { if (a != null && ContainerSync.IsContained(a) && Pos(a) is Vector2Int q) full.Add((q.x, q.y)); } catch { }
+        var list = tm.m_Structures;
+        Structure pick = null;
+        for (int i = 0; list != null && i < list.Count; i++)
+        {
+            var s = list[i];
+            var p = s?.GetTile()?.GetTilePos();
+            if (p == null || !s.IsAlive() || !s.IsBuilding() || full.Contains((p.Value.x, p.Value.y))) continue;
+            pick = s;
+            if (CoopNet.Mode == CoopMode.Host) break;
+        }
+        if (mine == null || pick == null) { Plugin.Logger.LogWarning($"[DEBUG] scenario raze: FAIL, squad={mine != null} building={pick != null}"); return; }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario raze: '{DesyncDetector.TemplateNameOf(mine)}' brings down '{StructureSync.Name(pick)}' {StructureSync.Where(pick)}");
+        try { pick.OnDamageReceived(mine, null, new DamageInfo { Damage = 9999, ArmorPenetration = 999, IsAbleToPenetrate = true, TargetTile = pick.GetTile() }); }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario raze threw {e.GetType().Name}: {e.Message}"); }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario raze: alive now {pick.IsAlive()}");
+    }
+
+    // "strafe": a CLIENT's squad gets the tripod minigun, sets it up and strafes a spawned
+    // enemy over several picked tiles, through the same call the player's last click makes.
+    // Two attacks. With "notilesfix" the other PCs replay the first one without the picked tiles.
+    private static int _strafeStep, _strafeShots;
+    private static float _strafeAt;
+    private static Actor _strafer;
+    private static int _strafeHoldRound = -1;
+    private static float _strafeHoldUntil;
+    // Auto combat would walk the squad off and spend its AP before the gun is up: it waits,
+    // at most 30 s per round, until the squad has fired or cannot pay for an attack.
+    internal static bool StrafeHolds
+    {
+        get
+        {
+            if (_strafeShots >= 2 || !DebugSync.Has("strafe") || CoopNet.Mode == CoopMode.Host || !TurnControl.IsMyTurn) return false;
+            int round = TacticalManager.Get()?.GetRound() ?? 0;
+            if (round < 2) return false;
+            if (round != _strafeHoldRound) { _strafeHoldRound = round; _strafeHoldUntil = Time.realtimeSinceStartup + 30f; }
+            return Time.realtimeSinceStartup < _strafeHoldUntil;
+        }
+    }
+    private static void Strafe(TacticalManager tm)
+    {
+        const string gun = "specialweapon.tripod_minigun", attack = "active.tripod_minigun_strafing";
+        float now = Time.realtimeSinceStartup;
+        if (_strafeShots >= 2 || now < _strafeAt || !TurnControl.IsMyTurn) return;
+        _strafeAt = now + 0.5f;
+        if (_strafer == null || _strafer.IsDying())
+        {
+            _strafer = First(PlayerUnits(tm, local: true, vehicles: false));
+            _strafeStep = 0;
+            if (_strafer == null) return;
+        }
+        var at = Pos(_strafer);
+        if (at == null || _strafer.IsTurnDone() || ContainerSync.IsContained(_strafer)) return;
+        if (_strafeStep == 0)
+        {
+            DebugSync.Request($"giveitem|{at.Value.x}|{at.Value.y}|{gun}");
+            SpawnNear(_strafer, "enemy.pirate_outcasts", 5, 7, "strafe");
+            _strafeStep = 1; _strafeAt = now + 3f;
+            return;
+        }
+        if (!DebugSync.MakeActiveFirst(tm, _strafer)) return;
+        var skill = _strafer.GetSkills()?.GetSkillByID(attack)?.TryCast<Menace.Tactical.Skills.Skill>();
+        if (skill == null) { Plugin.Logger.LogWarning($"[DEBUG] scenario strafe: '{attack}' is not on the squad"); _strafeAt = now + 10f; return; }
+        if (!skill.IsUsable())
+        {
+            Plugin.Logger.LogInfo($"[DEBUG] scenario strafe: not usable yet, AP {_strafer.GetActionPoints()}, setting the gun up");
+            if (!_strafer.IsDeployed()) DebugSync.UseSkill(_strafer, "stance.deploy", _strafer.GetLastTile(), "set up");
+            else if (!_strafer.IsHeavyWeaponDeployed()) _strafer.SetHeavyWeaponDeployed(true);   // the engine's second condition (IsWeaponSetupRequired)
+            else _strafeHoldUntil = 0f;   // set up, so it is the AP: the squad is done for this round
+            _strafeAt = now + 2f;
+            return;
+        }
+        if (_strafer.GetActionPoints() < 50) { _strafeHoldUntil = 0f; return; }   // IsUsable does not look at the AP: next round
+        var from = _strafer.GetLastTile();
+        Actor enemy = null;
+        foreach (var e in DesyncDetector.AllActors(tm))
+            try
+            {
+                if (e == null || e.IsDying() || Ownership.IsKnownPlayerUnit(e) || e.IsAlliedWithPlayer()) continue;
+                if (skill.IsUsableOn(e.GetLastTile(), from)) { enemy = e; break; }
+            }
+            catch { }
+        if (enemy == null) { Plugin.Logger.LogInfo("[DEBUG] scenario strafe: no enemy it can hit"); SpawnNear(_strafer, "enemy.pirate_outcasts", 5, 7, "strafe"); _strafeAt = now + 5f; return; }
+        try
+        {
+            int want = skill.GetTemplate().SelectableTiles;
+            var pick = new Menace.States.SelectAoETilesAction(skill, from, enemy.GetLastTile());
+            var tiles = new Il2CppSystem.Collections.Generic.List<Tile>();
+            tiles.Add(enemy.GetLastTile());
+            while (tiles.Count < want)
+            {
+                Tile next = null;
+                foreach (var t in pick.GetValidTiles(tiles)) if (t != null && !tiles.Contains(t)) { next = t; break; }
+                if (next == null) break;
+                tiles.Add(next);
+            }
+            int ap = _strafer.GetActionPoints();
+            _strafeShots++;
+            Plugin.Logger.LogInfo($"[DEBUG] scenario strafe: attack {_strafeShots} at '{DesyncDetector.TemplateNameOf(enemy)}' over {tiles.Count} of {want} tile(s)");
+            pick.OnSelectionCompleted(tiles);
+            Plugin.Logger.LogInfo($"[DEBUG] scenario strafe: AP {ap} -> {_strafer.GetActionPoints()}");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario strafe threw {e.GetType().Name}: {e.Message}"); }
+        _strafeAt = now + 8f;
+    }
+
     internal static IEnumerable<Actor> PhotoSquads(TacticalManager tm) => PlayerUnits(tm, null, false);
 
     // "wrongbuilding" (#71): just before a joiner's board is restored, put the crews the
@@ -240,6 +354,10 @@ internal static class SpawnScenarios
             if (DebugSync.Has("perkfire") && _done.Add("perkfire")) PerkFire(tm);
         }
         if (!PlayerPhase(tm)) return;
+#if COOP_DEVTOOLS
+        if (DebugSync.Has("raze")) Raze(tm);
+        if (!host && DebugSync.Has("strafe")) Strafe(tm);
+#endif
         if (!host && DebugSync.Has("mgburst")) MgBurst(tm);
         if (DebugSync.Has("bunker")) Bunker(tm, host);
         if (!host && DebugSync.Has("moddmg") && _done.Add("moddmg")) ModDmg(tm);
