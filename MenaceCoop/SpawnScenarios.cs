@@ -266,6 +266,53 @@ internal static class SpawnScenarios
         _strafeAt = now + 8f;
     }
 
+    // "mark" (#85): an enemy beside a CLIENT's unit puts the target marking on it in the
+    // enemy's turn. Every PC logs which units carry the marking, whenever that changes.
+    private static int _markStep, _markTries;
+    private static float _markAt;
+    private static string _markLast;
+    private static Actor _marked;
+    private static void Mark(TacticalManager tm)
+    {
+        const string enemy = "enemy.construct_soldier_tier1", skill = "mark_target_constructs", effect = "effect.designated_target";
+        float now = Time.realtimeSinceStartup;
+        if (now < _markAt) return;
+        _markAt = now + 0.25f;
+        var on = new List<string>();
+        foreach (var a in DesyncDetector.AllActors(tm))
+            try
+            {
+                if (a == null || a.IsDying() || a.GetSkills()?.GetSkillByID(effect, null) == null) continue;
+                var p = Pos(a);
+                on.Add($"{DesyncDetector.TemplateNameOf(a)}@({p?.x},{p?.y})");
+            }
+            catch { }
+        on.Sort(StringComparer.Ordinal);
+        string list = string.Join(" ", on);
+        if (list != (_markLast ?? ""))
+            Plugin.Logger.LogInfo($"[DEBUG] scenario mark: round {tm.GetRound()} faction {tm.GetActiveFactionID()} marked now: [{list}]");
+        _markLast = list;
+
+        if (CoopNet.Mode != CoopMode.Host || tm.GetRound() < 2) return;
+        if (_markStep == 0)
+        {
+            if (tm.IsPlayerTurn() || Replication.SyncPauseActive) return;   // spawned as its turn begins, or our squads shoot it first
+            _marked = First(PlayerUnits(tm, local: false, vehicles: true)) ?? First(PlayerUnits(tm, local: false, vehicles: false));
+            if (_marked == null || !SpawnNear(_marked, enemy, 3, 5, "mark")) { _markAt = now + 5f; return; }
+            _markStep = 1;
+            return;
+        }
+        if (_markStep != 1 || tm.IsPlayerTurn() || TacticalManager.IsSkillBusy() || TacticalManager.IsAnyActorMoving()) return;
+        var who = tm.GetActiveActor();
+        if (who == null || who.IsDying() || DesyncDetector.TemplateNameOf(who) != enemy) return;
+        if (_marked == null || _marked.IsDying()) { _markStep = 0; return; }
+        if (on.Exists(x => x.StartsWith(DesyncDetector.TemplateNameOf(_marked), StringComparison.Ordinal))) { _markStep = 2; return; }   // it did so by itself
+        bool ok = DebugSync.UseSkill(who, skill, _marked.GetLastTile(), "marks a client's unit");
+        Plugin.Logger.LogInfo($"[DEBUG] scenario mark: '{enemy}' marks '{DesyncDetector.TemplateNameOf(_marked)}': {(ok ? "OK" : "refused")}");
+        if (ok) _markStep = 2;
+        else if (++_markTries >= 12) { _markStep = 3; Plugin.Logger.LogWarning("[DEBUG] scenario mark: FAIL, never allowed"); }
+    }
+
     internal static IEnumerable<Actor> PhotoSquads(TacticalManager tm) => PlayerUnits(tm, null, false);
 
     // "wrongbuilding" (#71): just before a joiner's board is restored, put the crews the
@@ -353,6 +400,9 @@ internal static class SpawnScenarios
             if (DebugSync.Has("fire") && _done.Add("fire")) Fire(tm);
             if (DebugSync.Has("perkfire") && _done.Add("perkfire")) PerkFire(tm);
         }
+#if COOP_DEVTOOLS
+        if (DebugSync.Has("mark")) Mark(tm);   // in every phase: the enemy does the marking
+#endif
         if (!PlayerPhase(tm)) return;
 #if COOP_DEVTOOLS
         if (DebugSync.Has("raze")) Raze(tm);
