@@ -1205,6 +1205,24 @@ internal static class DesyncDetector
     // only when the board is idle and no order of ours is still in flight.
     private static string _pendingSnapshot;
     private static float _pendingSnapshotAt;
+#if COOP_DEVTOOLS
+    // Scenario "ejectsnap" (#124): a snapshot from just before a crew leaves its truck is
+    // waiting when it does. The first crew goes the old way, the later ones the new.
+    internal static bool DevOldEject;
+    private static int _devEjects;
+    private static string _devSnap;
+    // Other move messages must not decide the test: only the exit itself may.
+    internal static bool DevSnapWaiting => _devSnap != null && ReferenceEquals(_devSnap, _pendingSnapshot);
+    internal static void DevStaleSnapshot()
+    {
+        if (CoopNet.Mode != CoopMode.Guest || !Replication.ApplyingRemote || !DebugSync.Has("ejectsnap")) return;
+        DevOldEject = _devEjects++ == 0;
+        _pendingSnapshot = _devSnap = BuildSnapshot(TacticalManager.Get());
+        _pendingSnapshotAt = UnityEngine.Time.realtimeSinceStartup - 0.001f;
+        Replication.LastRemoteMoveAt = _pendingSnapshotAt - 1f;
+        Plugin.Logger.LogInfo($"[EJECTSNAP] exit {_devEjects}: snapshot from before it is waiting, {(DevOldEject ? "OLD" : "NEW")} way");
+    }
+#endif
     private static float _lastPeriodicAt;
     private const float PeriodicEvery = 5f;   // host: continuous mid-turn healing
 
@@ -1737,6 +1755,9 @@ internal static class DesyncDetector
             // A move that arrived after the snapshot is newer than it.
             else if (_pendingSnapshotAt < Replication.LastRemoteMoveAt)
             {
+#if COOP_DEVTOOLS
+                if (DebugSync.Has("ejectsnap")) Plugin.Logger.LogInfo($"[EJECTSNAP] {(DevSnapWaiting ? "THE TEST'S" : "another")} waiting snapshot was dropped: older than a partner's move");
+#endif
                 _pendingSnapshot = null;               // stale -- predates a partner's move
             }
             // AND FOR A PARTNER'S HIT (#91): a snapshot built before the hit gave the
@@ -1754,6 +1775,9 @@ internal static class DesyncDetector
                 var snap = _pendingSnapshot;
                 _pendingSnapshot = null;
                 _deferredSnapshotAt = _pendingSnapshotAt;
+#if COOP_DEVTOOLS
+                if (ReferenceEquals(snap, _devSnap)) Plugin.Logger.LogInfo("[EJECTSNAP] THE TEST'S snapshot is being applied");
+#endif
                 try { ApplySnapshot(snap); }
                 finally { _deferredSnapshotAt = -1f; }
             }

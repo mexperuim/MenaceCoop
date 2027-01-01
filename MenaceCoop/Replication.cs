@@ -3474,6 +3474,9 @@ internal static class Replication
                 break;
         }
         if (m.T == "move" || m.T == "moveskill" || m.T == "land")
+#if COOP_DEVTOOLS
+            if (!DesyncDetector.DevSnapWaiting)
+#endif
             LastRemoteMoveAt = UnityEngine.Time.realtimeSinceStartup;
         if (m.T == "ehp" || m.T == "edie")
             LastRemoteHitAt = UnityEngine.Time.realtimeSinceStartup;
