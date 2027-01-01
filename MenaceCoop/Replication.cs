@@ -6507,6 +6507,33 @@ internal static class AiPatches
 [HarmonyPatch]
 internal static class SpawnPatches
 {
+    // THE ENGINE ROLLS A SQUAD'S SIZE AS IT LANDS, half a second after the click that
+    // called it: by then the PCs' random numbers have parted, and conscripts came as 7 men
+    // here and 8 there. The tile gives every PC the same seed (also one that replays the
+    // battle later); the battle's own random numbers go on untouched afterwards.
+    [HarmonyPatch(typeof(Menace.Tactical.Skills.Effects.SpawnEntityEffectHandler), "SpawnEntity")]
+    [HarmonyPrefix]
+    private static void SameSize(Tile _targetTile, out PseudoRandom __state)
+    {
+        __state = null;
+        if (!DesyncDetector.TracksIds || _targetTile == null) return;
+        try
+        {
+            var p = _targetTile.GetTilePos();
+            var before = TacticalManager.s_Random;
+            Replication.Reseed(7919 * p.x + p.y + 1);
+            __state = before;
+        }
+        catch { }
+    }
+
+    [HarmonyPatch(typeof(Menace.Tactical.Skills.Effects.SpawnEntityEffectHandler), "SpawnEntity")]
+    [HarmonyPostfix]
+    private static void GoOnAsBefore(PseudoRandom __state)
+    {
+        if (__state != null) TacticalManager.s_Random = __state;
+    }
+
     // Mid-battle reinforcements run through here on BOTH machines (host executes
     // the spawn skill, the guest replays it), so both capture the same
     // deterministic coop id at the spawn tile. Without this, spawned enemies

@@ -434,7 +434,7 @@ internal static class DebugSync
     private static void GuestRejoin(TacticalManager tm)
     {
         if (tm == null) return;
-        int[] rounds = Has("rejoinmany") ? new[] { 3, 5, 7 } : new[] { Has("rejoinlate") ? 8 : 3 };
+        int[] rounds = Has("rejoinmany") ? new[] { 3, 5, 7 } : new[] { Has("rejoinlate") ? 8 : Has("battlesave") ? 4 : 3 };   // battlesave: the host resumes as round 4 begins
         if (_rejoinStep >= 2)
         {
             if (_rejoinCount >= rounds.Length) return;
@@ -447,6 +447,18 @@ internal static class DebugSync
             if (GuestReload.GuestCatchingUp) return;   // never drop mid catch-up
             // "rejoinlate": round 8, after units have died (#66 death replay).
             try { if (tm.GetRound() < rounds[_rejoinCount]) return; } catch { return; }
+            // "battlesave,rejoin": drop 4 s into the host's resume and be back 5 s later, while it
+            // still rebuilds its board (it takes about 18 s). The host resumes as soon as it has
+            // the turn, and never while alone.
+            if (Has("battlesave"))
+            {
+                if (_rejoinAt <= 0f)
+                {
+                    if (TurnControl.Holder != 0) return;
+                    _rejoinAt = now + 4f;
+                }
+                if (now < _rejoinAt) return;
+            }
             // "rejoin,midturn" (#115): in the middle of our own turn, a squad has moved but is not done.
             if (Has("midturn"))
             {
@@ -462,7 +474,7 @@ internal static class DebugSync
             // back 4 s after the last, i.e. while the first is still mid catch-up
             // (~25 s), so the host's rejoin QUEUE is exercised (user 2026-10-04).
             int last = System.Math.Max(1, (Plugin.SelfTestPlayers?.Value ?? 2) - 1);
-            float delay = 10f + (Peers.LocalSeat == last ? 0f : 4f);
+            float delay = (Has("battlesave") ? 5f : 10f) + (Peers.LocalSeat == last ? 0f : 4f);
             _rejoinAt = now + delay;
 #if COOP_DEVTOOLS
             // "rejoin,linkcut": the link is lost, nobody pressed Disconnect; long enough for the
@@ -1873,8 +1885,10 @@ internal static class DebugSync
         if (Has("reload"))
         {
             try { if (tm.GetRound() < 3) return; } catch { return; }
+            // With "ocimix" it waits for a ship ability that is still on its way.
+            if (Has("ocimix") && DelayedOffmapSync.BuildPending() == null) return;
             _hostStep = 1;
-            Plugin.Logger.LogInfo("[DEBUG] scenario reload: reloading the guest into the battle");
+            Plugin.Logger.LogInfo($"[DEBUG] scenario reload: reloading the guest into the battle | {DelayedOffmapSync.Describe()}");
             GuestReload.Start("harness scenario");
             return;
         }
