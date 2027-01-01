@@ -65,7 +65,7 @@ internal static class DebugSync
         Plugin.Logger.LogInfo($"[DEBUG] {_templates.Count} spawnable template(s) loaded");
     }
 
-    private static T FindByName<T>(string name) where T : UnityEngine.Object
+    internal static T FindByName<T>(string name) where T : UnityEngine.Object
     {
         try
         {
@@ -246,6 +246,9 @@ internal static class DebugSync
                     var tile = Replication.GetTileAt(int.Parse(a[2]), int.Parse(a[3]));
                     if (tmpl == null || tile == null) { Plugin.Logger.LogWarning($"[DEBUG] spawn: template '{a[1]}' or tile missing here"); break; }
                     var fac = a.Length == 5 && Enum.TryParse(a[4], out FactionType forced) ? forced : FactionFor(tm, a[1]);
+                    // The engine rolls the squad's size: without one seed the PCs got 7 and 8 men, so other
+                    // full HP and another morale maximum (kills-2027-01-01-143418 14:36:53: 50 and 44).
+                    Replication.Reseed(7919 * int.Parse(a[2]) + int.Parse(a[3]) + 1);
                     ok = tm.TrySpawnUnit(fac, tmpl, tile, out Actor spawned) && spawned != null;
                     Plugin.Logger.LogInfo($"[DEBUG] spawn '{a[1]}' as {fac} at ({a[2]},{a[3]}): {(ok ? "OK" : "REFUSED by engine")}");
                     break;

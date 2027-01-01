@@ -29,7 +29,7 @@ internal static class RigShots
     }
     private static IEnumerator Series(string why)
     {
-        foreach (float wait in new[] { 0.5f, 0.5f, 0.7f, 1.2f })
+        foreach (float wait in new[] { 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f })
         {
             yield return new WaitForSecondsRealtime(wait);
             MelonLoader.MelonCoroutines.Start(Take(why));

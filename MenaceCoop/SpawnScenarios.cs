@@ -67,15 +67,20 @@ internal static class SpawnScenarios
         catch { return null; }
     }
 
+    // Away from the map's edge where it can: a picture taken at the edge is half black.
     private static Tile FreeTileNear(int x, int y, int min, int max)
+        => FreeTileNear(x, y, min, max, 7) ?? FreeTileNear(x, y, min, max, 0);
+    private static Tile FreeTileNear(int x, int y, int min, int max, int edge)
     {
+        bool Inside(int tx, int ty) => edge == 0 || (Replication.GetTileAt(tx - edge, ty) != null && Replication.GetTileAt(tx + edge, ty) != null
+                                                     && Replication.GetTileAt(tx, ty - edge) != null && Replication.GetTileAt(tx, ty + edge) != null);
         for (int d = min; d <= max; d++)
             for (int dx = -d; dx <= d; dx++)
                 for (int dy = -d; dy <= d; dy++)
                 {
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != d) continue;
                     var t = Replication.GetTileAt(x + dx, y + dy);
-                    try { if (t != null && t.IsEmpty()) return t; } catch { }
+                    try { if (t != null && t.IsEmpty() && Inside(x + dx, y + dy)) return t; } catch { }
                 }
         return null;
     }
@@ -196,7 +201,10 @@ internal static class SpawnScenarios
                 && !(_rotStep >= 4 && _rotRound == (TacticalManager.Get()?.GetRound() ?? 0)))
                 return (TacticalManager.Get()?.GetRound() ?? 0) is 2 or 3;
             bool tiles = DebugSync.Has("tiles") && _tileStep < TileSkills.Length * 2;
-            if ((!tiles && (_strafeShots >= 2 || !DebugSync.Has("strafe"))) || CoopNet.Mode == CoopMode.Host || !TurnControl.IsMyTurn) return false;
+            // Shots change morale too: nobody fires while the host's three steps run.
+            bool morale = DebugSync.Has("twicemorale") && CoopNet.Mode == CoopMode.Host && _tmStep < 3;
+            if (!morale && ((!tiles && (_strafeShots >= 2 || !DebugSync.Has("strafe"))) || CoopNet.Mode == CoopMode.Host)) return false;
+            if (!TurnControl.IsMyTurn) return false;
             int round = TacticalManager.Get()?.GetRound() ?? 0;
             if (round < 2) return false;
             if (round != _strafeHoldRound) { _strafeHoldRound = round; _strafeHoldUntil = Time.realtimeSinceStartup + 30f; }
@@ -255,6 +263,7 @@ internal static class SpawnScenarios
             _strafeShots++;
             Plugin.Logger.LogInfo($"[DEBUG] scenario strafe: attack {_strafeShots} at '{DesyncDetector.TemplateNameOf(enemy)}' over {tiles.Count} of {want} tile(s)");
             pick.OnSelectionCompleted(tiles);
+            _strafeHoldUntil = now + 7f;   // no second attack while the pictures are taken
             Plugin.Logger.LogInfo($"[DEBUG] scenario strafe: AP {ap} -> {_strafer.GetActionPoints()}");
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario strafe threw {e.GetType().Name}: {e.Message}"); }
@@ -468,8 +477,45 @@ internal static class SpawnScenarios
         Plugin.Logger.LogInfo($"[DEBUG] scenario crush: {gone} ground feature(s) flattened in round {tm.GetRound()}");
     }
 #endif
+    // "twicemorale": a host squad loses morale in a hit, recovers on every PC by itself (not
+    // relayed), then loses the same amount again. The second loss has to arrive too.
+    private static int _tmStep;
+    private static float _tmAt, _tmFull;
+    private static string _tmSeen;
+    private static Actor _tmWho;
+    private static void TwiceMorale(TacticalManager tm, bool host)
+    {
+        if (_tmWho == null)
+        {
+            foreach (var a in PlayerUnits(tm, local: null, vehicles: false)) if (Ownership.IsLocal(a) == host) { _tmWho = a; break; }
+            if (_tmWho == null) return;
+            _tmFull = _tmWho.GetMorale();
+        }
+        string s = $"{_tmWho.GetMorale():F0}";
+        if (s != _tmSeen) { _tmSeen = s; Plugin.Logger.LogInfo($"[DEBUG] scenario twicemorale: '{DesyncDetector.TemplateNameOf(_tmWho)}' morale {s}"); }
+        float now = Time.realtimeSinceStartup;
+        if (_tmStep >= 3) return;
+        if (!host)
+        {
+            // The recovery, worked out here like the engine does at a turn end.
+            if (_tmStep == 0 && _tmWho.GetMorale() < _tmFull - 5f) { _tmStep = 1; _tmAt = now + 2f; }
+            else if (_tmStep == 1 && now >= _tmAt) { _tmStep = 3; _tmWho.SetMorale(_tmFull); }
+            return;
+        }
+        if (!TurnControl.IsMyTurn || now < _tmAt) return;
+        _tmAt = now + (_tmStep == 1 ? 3f : 2f);
+        if (_tmStep == 1) _tmWho.SetMorale(_tmFull);
+        else
+        {
+            SuppressionSyncPatches.DevAsOwnHit = true;
+            try { _tmWho.SetMorale(_tmFull - 10f); } finally { SuppressionSyncPatches.DevAsOwnHit = false; }
+        }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario twicemorale: {(_tmStep == 0 ? "lost 10" : _tmStep == 1 ? "recovered" : "lost 10 again")}");
+        _tmStep++;
+    }
+
     // "rotate" (#93): the host gets a tank and turns it the way a player does: mark a tile,
-    // cancel, mark the same tile, confirm. In round 2 as before the fix, from round 3 with it.
+    // cancel, mark the same tile, confirm. With "rotateold" round 2 runs as before the fix.
     // Every PC logs the tank's facing and AP after each step; they have to be equal.
     private const string Tank = "player_vehicle.cveh_heavy_tank", TurnSkill = "special.vehicle_rotation";
     private static int _rotStep, _rotRound;
@@ -477,7 +523,7 @@ internal static class SpawnScenarios
     private static string _rotSeen;
     private static void Rotate(TacticalManager tm, bool host)
     {
-        VehicleTurn.OldWay = tm.GetRound() == 2;
+        VehicleTurn.OldWay = tm.GetRound() == 2 && DebugSync.Has("rotateold");
         Actor tank = null;
         foreach (var x in DesyncDetector.AllActors(tm)) if (x != null && !x.IsDying() && DesyncDetector.TemplateNameOf(x) == Tank) { tank = x; break; }
         if (tank != null)
@@ -553,6 +599,7 @@ internal static class SpawnScenarios
 #if COOP_DEVTOOLS
         if (DebugSync.Has("raze")) Raze(tm);
         if (DebugSync.Has("rotate")) Rotate(tm, host);
+        if (DebugSync.Has("twicemorale")) TwiceMorale(tm, host);
         if (!host && DebugSync.Has("tiles") && _tileStep < TileSkills.Length * 2) TileAttacks(tm);
         else if (!host && DebugSync.Has("strafe")) Strafe(tm);
 #endif
@@ -561,12 +608,35 @@ internal static class SpawnScenarios
         if (!host && DebugSync.Has("moddmg") && _done.Add("moddmg")) ModDmg(tm);
         if (host && DebugSync.Has("rally") && r >= 3) Rally(tm);
         if (!host && DebugSync.Has("wrongtruck") && r >= 3) WrongTruck(tm);
+        if (DebugSync.Has("dot") && r >= 3 && _done.Add("dotstrong")) StrongAcid();
         if (host && DebugSync.Has("dot") && r >= 3 && _done.Add("dot")) Dot(tm);
     }
 
     // "dot" (#39): acid on every squad on the board, so its damage falls at each squad's turn
     // end: on the host inside the replay of a guest's order, and, with "rally" or "gpanic",
     // inside a skip the host held back. Compare the squads' HP and the hash on all logs.
+    // Armour stopped the vanilla acid (kills-2027-01-01-132612: every tick -1, no HP lost), so
+    // on both rigs it goes straight to the health, in this game's memory only.
+    private static void StrongAcid()
+    {
+        DebugSync.EnsureSkillTemplatesLoaded();
+        int n = 0;
+        try
+        {
+            var hs = DebugSync.FindByName<Menace.Tactical.Skills.SkillTemplate>("effect.acid_construct_short")?.EventHandlers;
+            for (int i = 0; i < (hs?.Count ?? 0); i++)
+            {
+                var t = hs[i]?.TryCast<Menace.Tactical.Skills.Effects.DamageOverTime>();
+                if (t == null) continue;
+                Plugin.Logger.LogInfo($"[DEBUG] scenario dot: vanilla acid {t.DamagePerTurn} per turn, {t.ElementsHit} hit, penetration {t.ArmorPenetration}");
+                t.DamagePerTurn = 4f; t.ElementsHit = 1; t.ArmorPenetration = 500f; t.DamagesArmorFirst = false;
+                n++;
+            }
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario dot: {e.GetType().Name}: {e.Message}"); }
+        Plugin.Logger.LogInfo($"[DEBUG] scenario dot: {n} acid effect(s) made strong here");
+    }
+
     private static void Dot(TacticalManager tm)
     {
         const string acid = "active.acid_damage_short";

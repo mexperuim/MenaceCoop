@@ -2414,7 +2414,11 @@ internal static class Replication
         skill.SelectedTiles = list;
 #if COOP_DEVTOOLS
         SpawnScenarios.NotePicked(m.SkillId, m.Tiles);
-        if (DebugSync.Has("tiles") || DebugSync.Has("strafe")) RigShots.Watch(list[0], m.SkillId);
+        if (DebugSync.Has("tiles") || DebugSync.Has("strafe")) {
+            // Aim between the shooter and the first tile, so both are in the picture.
+            var q = list[0].GetTilePos();
+            RigShots.Watch(GetTile((q.x + m.AX) / 2, (q.y + m.AY) / 2) ?? list[0], m.SkillId);
+        }
 #endif
         Plugin.Logger.LogInfo($"[SYNC] '{m.SkillId}' on {list.Count} picked tile(s) [{m.Tiles}]");
     }
@@ -5305,6 +5309,10 @@ internal static class ReplicationPatches
         if (Replication.ApplyingRemote && !Replication.HostDecidesHitInReplay
             && !StructureSync.HostOwnsCollapseHit(VictimOf(__instance))) return;
         if (TacticalManager.Get() == null) return;               // only in battle
+#if COOP_DEVTOOLS
+        if (Replication.HostDecidesHitInReplay)
+            Plugin.Logger.LogInfo($"[DEBUG] host's own damage inside a replay: '{DesyncDetector.TemplateNameOf(VictimOf(__instance)?.TryCast<Actor>())}' to {_h} HP, goes out (#39)");
+#endif
 
         // NEVER BROADCAST DAMAGE THIS MACHINE IS ABOUT TO SWALLOW (law 7).
         //
