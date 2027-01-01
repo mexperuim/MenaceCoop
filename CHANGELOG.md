@@ -10,6 +10,13 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.6.3 - 2027-01-01 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+- A strafing attack over several tiles (minigun) by one player caused errors on the other players' PCs and was not shown there. All PCs now get every tile of the attack.
+
 ## v5.6.2 - 2027-01-01 - MENACE v0.8.2
 
 Everyone in the session must update: players on different mod versions are refused.
