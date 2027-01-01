@@ -864,7 +864,7 @@ internal static class SpawnScenarios
     private static string _rallySkill;
     private static void Rally(TacticalManager tm)
     {
-        if (_rallyStep >= 3 || !TurnControl.IsMyTurn) return;
+        if (_rallyStep >= 3 || !TurnControl.IsMyTurn || (DebugSync.Has("bunker") && _bunkerStep < 9)) return;
         Actor victim = null, pike = null;
         foreach (var a in DesyncDetector.AllActors(tm))
         {
@@ -894,6 +894,10 @@ internal static class SpawnScenarios
         }
         var skill = pike.GetSkills()?.GetSkillByID(_rallySkill, null)?.TryCast<Menace.Tactical.Skills.Skill>();
         if (skill == null) { if (++_rallyStep >= 3) Plugin.Logger.LogWarning($"[DEBUG] scenario rally: '{_rallySkill}' not on {DesyncDetector.TemplateNameOf(pike)}"); return; }
+        if (Replication.ActionBlockedByLock() || Replication.AnyActorMoving() || !DebugSync.MakeActiveFirst(tm, pike)) return;
+        // AutoCombat may have spent the points; and break nobody the rally cannot reach.
+        if (pike.GetActionPoints() < 60) pike.SetActionPoints(100);
+        if (!skill.IsUsableOn(victim.GetLastTile(), pike.GetLastTile())) return;
         _rallyStep = 3;
         // Break it: our copy to 0, the owner gets the hit's esup (as gpanic).
         bool prev = Replication.ApplyingRemote;
@@ -919,10 +923,9 @@ internal static class SpawnScenarios
     }
 
     // ---- bunker (#82, user 2026-12-06: "spawn a building and put a unit in it") ----
-    // host:   spawns an enterable building (the template of one already on the map)
-    //         2-3 tiles from a CLIENT squad, synced; once that squad is inside on
-    //         the host too, destroys the building locally, as an enemy shot would.
-    // client: walks its squad into the nearest empty building (its own order).
+    // client: has a bunker placed beside its squad and walks in (its own order).
+    // host:   once that squad is inside there too, destroys the building locally, as an
+    //         enemy shot would. "rally" waits for it: the client may have one squad only.
     // Compare: the squad's fate, [KILL]/ROSTER and the hash on both logs.
     private static int _bunkerStep;
     private static void Bunker(TacticalManager tm, bool host)
@@ -953,54 +956,6 @@ internal static class SpawnScenarios
 
     private static void BunkerHost(TacticalManager tm)
     {
-        if (_bunkerStep == 0)
-        {
-            if (!TurnControl.IsMyTurn) return;
-            var sq = First(PlayerUnits(tm, local: false, vehicles: false));
-            if (sq == null) return;
-            _bunkerStep = 1;
-            string tmpl = null; int hp = 0;
-            var list = tm.m_Structures;
-            var kinds = new List<string>();
-            for (int i = 0; i < (list?.Count ?? 0); i++)
-            {
-                try
-                {
-                    var st = list[i];
-                    if (st == null || !st.IsContainerForEntities()) continue;
-                    string n = st.GetTemplate()?.name;
-                    if (n == null) continue;
-                    if (!kinds.Contains(n)) kinds.Add(n);
-                    if (tmpl == null) { tmpl = n; hp = Math.Max(1, st.GetHitpointsMax()); }
-                }
-                catch { }
-            }
-            Plugin.Logger.LogInfo($"[DEBUG] scenario bunker: enterable building kinds on the map: {string.Join(" ", kinds)}");
-            if (tmpl == null)
-            {
-                EnsureEntityTemplatesLoaded();
-                var c = Names<EntityTemplate>(n => n.Contains("bunker") || n.Contains("building"));
-                Plugin.Logger.LogInfo($"[DEBUG] scenario bunker: building templates: {string.Join(" ", c)}");
-                tmpl = c.Find(n => n.Contains("bunker")) ?? (c.Count > 0 ? c[0] : null);
-                hp = 100;
-            }
-            if (tmpl == null) { Plugin.Logger.LogWarning("[DEBUG] scenario bunker: no building template -- the client uses an existing building"); return; }
-            var p = Pos(sq).Value;
-            Tile t = null;
-            for (int d = 2; d <= 3 && t == null; d++)
-                for (int dx = -d; dx <= d && t == null; dx++)
-                    for (int dy = -d; dy <= d && t == null; dy++)
-                    {
-                        if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != d) continue;
-                        var c = Replication.GetTileAt(p.x + dx, p.y + dy);
-                        try { if (c != null && c.IsEmpty() && !c.HasStructure()) t = c; } catch { }
-                    }
-            if (t == null) { Plugin.Logger.LogWarning("[DEBUG] scenario bunker: no free tile beside the client squad"); return; }
-            var tp = t.GetTilePos();
-            Plugin.Logger.LogInfo($"[DEBUG] scenario bunker: spawning '{tmpl}' (hp {hp}) at ({tp.x},{tp.y}) beside '{DesyncDetector.TemplateNameOf(sq)}' ({p.x},{p.y})");
-            DebugSync.Request($"building|{tmpl}|{tp.x}|{tp.y}|{hp}");
-            return;
-        }
         // Destroy it once a client squad is inside HERE and nothing is in flight.
         if (Replication.ActionBlockedByLock() || Replication.AnyActorMoving()) return;
         var all = tm.m_Structures;
@@ -1023,15 +978,27 @@ internal static class SpawnScenarios
         }
     }
 
+    private static float _bunkerAt;
     private static void BunkerClient(TacticalManager tm)
     {
         if (_bunkerStep >= 3 || !TurnControl.IsMyTurn || Replication.ActionBlockedByLock() || Replication.AnyActorMoving()) return;
+        float now = Time.realtimeSinceStartup;
+        if (now < _bunkerAt) return;
         foreach (var sq in new List<Actor>(PlayerUnits(tm, local: true, vehicles: false)))
         {
             Vector2Int p;
             try { if (sq.IsTurnDone()) continue; p = Pos(sq).Value; } catch { continue; }
+            if (!DebugSync.MakeActiveFirst(tm, sq)) return;
+            if (sq.GetActionPoints() < 60) sq.SetActionPoints(100);
             var st = EmptyBuildingNear(tm, p, 4);
-            if (st == null) continue;
+            if (st == null)
+            {
+                var free = FreeTileNear(p.x, p.y, 1, 3)?.GetTilePos();
+                if (free == null) continue;
+                _bunkerAt = now + 0.5f;
+                DebugSync.Request($"building|building_military_1x1_bunker|{free.Value.x}|{free.Value.y}|100");
+                return;
+            }
             var q = st.GetTile().GetTilePos();
             var act = MovementAction.Enter;
             bool ok = false;
