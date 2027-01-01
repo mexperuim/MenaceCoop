@@ -140,6 +140,7 @@ public class CoopRunner : MonoBehaviour
         try { Replication.GuardRoundRunaway(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] Runaway: {e.Message}"); }
         try { Replication.RelayAiTurnEnds(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] AiDone: {e.Message}"); }
         try { ContainerSync.Tick(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] Container: {e.Message}"); }
+        try { UnitStats.Tick(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] UnitStats: {e.Message}"); }
         try { PhantomWatch.Tick(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] Phantom: {e.Message}"); }
         try { UpdatePhantomMarks(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] PhantomMarks: {e.Message}"); }
         try { Replication.SettleIncapacitatedUnits(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] Incap: {e.Message}"); }

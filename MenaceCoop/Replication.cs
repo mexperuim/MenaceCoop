@@ -4611,6 +4611,12 @@ internal static class Replication
                 if (m.Prm == VersionGate.RefusalMark) { VersionGate.OnRefusedByHost(m.Data ?? ""); break; }
                 CoopRunner.ShowVersionWarning(m.Data ?? "", sticky: true);
                 break;
+            case "ustat":
+                UnitStats.OnOwnersRow(m);
+                break;
+            case "mstat":
+                UnitStats.OnHostTable(m);
+                break;
             case "mloot":
                 LootSync.OnHostLoot(m);
                 break;
@@ -6195,6 +6201,7 @@ internal static class ReplicationPatches
         // units this machine will never move again.
         if (CoopNet.Mode == CoopMode.Host && CoopNet.Connected)
         {
+            UnitStats.SendTable();
             LootSync.SendHostLoot();   // before "mend": the guest opens its result screen on "mend"
             CoopNet.Send(new CoopMsg { T = "mend" });
             Plugin.Logger.LogInfo("[SESSION] Mission finished -- told the guest to stop waiting on the battle");

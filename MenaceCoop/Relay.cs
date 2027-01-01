@@ -46,7 +46,7 @@ internal static class Relay
         "ctrl", "hphase", "hoststay", "aiadvance", "aidone", "seed",    // whose turn it is
         "statesync", "hardsync", "hash", "spause",                      // the board
         "reload", "reloadstop", "catchup", "rjhold", "rjdone",
-        "obj", "objprog", "reinfs", "setfac", "mend", "mloot", "dbg",
+        "obj", "objprog", "reinfs", "setfac", "mend", "mloot", "mstat", "dbg",
         "aioci", "ocitick", "ocisched", "ociupd",
         "hcrm", "featrm",                                               // cover that is gone
         "bleed",                                                        // a downed squad's rounds
