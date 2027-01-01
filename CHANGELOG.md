@@ -10,6 +10,19 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.6.4 - 2027-01-01 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Changed
+- Friendly fire by a joined player now counts. Until now, when a joined player hit one of the players' own squads, the damage was lost on every PC. Take care where you aim.
+
+### Fixed
+- The battle could stand still for up to 3 minutes when a player's own shot broke the morale of their own squad.
+- Turning a vehicle on the spot: clicking a tile, cancelling and clicking it again could turn the vehicle on the other PCs and take its action points there.
+- A squad that lost morale, recovered and lost the same amount again kept the higher morale on the other PC until the next resync.
+- Suppression could be off by 1 between PCs and cause a short resync.
+
 ## v5.6.3 - 2027-01-01 - MENACE v0.8.2
 
 Everyone in the session must update: players on different mod versions are refused.

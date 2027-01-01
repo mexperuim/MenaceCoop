@@ -1,9 +1,17 @@
-﻿# MenaceCoop v5.6.3 (MelonLoader)
+﻿# MenaceCoop v5.6.4 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.6.4
+Everyone in the session must update.
+- Changed: Friendly fire by a joined player now counts. Until now, when a joined player hit one of the players' own squads, the damage was lost on every PC. Take care where you aim.
+- Fixed: The battle could stand still for up to 3 minutes when a player's own shot broke the morale of their own squad.
+- Fixed: Turning a vehicle on the spot: clicking a tile, cancelling and clicking it again could turn the vehicle on the other PCs and take its action points there.
+- Fixed: A squad that lost morale, recovered and lost the same amount again kept the higher morale on the other PC until the next resync.
+- Fixed: Suppression could be off by 1 between PCs and cause a short resync.
 
 ## What's new in v5.6.3
 Everyone in the session must update.
