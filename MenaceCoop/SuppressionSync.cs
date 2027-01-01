@@ -221,6 +221,10 @@ internal static class SuppressionSyncPatches
             if (_lastSent.TryGetValue(a.Pointer, out long prev) && prev == key) return;
             _lastSent[a.Pointer] = key;
             Send(a, mor);
+            // This player's own squad broken by its own hit (#126, kills-2027-01-01-123135): as the
+            // selected squad it only wavers here, but the number 0 makes every other copy flee.
+            // They then waited for a turn end that never came. The state must follow the number.
+            if (Replication.InOwnHit) FleeSync.FinishOwnPanic(a);
         }
         catch { }
     }

@@ -146,7 +146,7 @@ internal static class FleeSync
                 if (selected) tm.SetActiveActor(null, false);
                 a.SetMorale(0f);
             }
-            Plugin.Logger.LogInfo($"[FLEE] '{DesyncDetector.TemplateNameOf(a)}' at morale 0 by a relayed hit, still {was} here (selected={selected}, acting={acting}): now {a.GetMoraleState()} (recorded {a.m_LastMoraleState}), faction {before} -> {a.GetFactionID()}");
+            Plugin.Logger.LogInfo($"[FLEE] '{DesyncDetector.TemplateNameOf(a)}' at morale 0 by a hit, still {was} here (selected={selected}, acting={acting}): now {a.GetMoraleState()} (recorded {a.m_LastMoraleState}), faction {before} -> {a.GetFactionID()}");
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[FLEE] finishing a relayed panic failed: {e.GetType().Name}: {e.Message}"); }
     }
