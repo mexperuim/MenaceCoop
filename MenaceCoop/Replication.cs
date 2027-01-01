@@ -287,7 +287,10 @@ internal static class Replication
         // handler kills an element when its HP reaches zero, and that Die() runs
         // under ApplyingRemote. Swallowing it stopped player squaddies dying on the
         // guest at all (guest kept 9 alive where the host had 5).
-        if (!ApplyingRemote
+        // ...and never a hit by this player's OWN unit (#125): the host leaves those to
+        // their shooter, so a guest's grenade or acid hurt no player squad on any machine
+        // (kills-2027-01-01-122729: 109 acid hits on the shooter's squad, not one counted).
+        if (!ApplyingRemote && !InOwnHit
             && CoopNet.Mode == CoopMode.Guest && victim != null
             && Ownership.Active && Ownership.IsKnownPlayerUnit(victim))
             return true;
