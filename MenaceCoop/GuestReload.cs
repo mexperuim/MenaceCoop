@@ -986,7 +986,7 @@ internal static class GuestReload
             _buffer.Add(c);
             return true;
         }
-        if (_phase != Phase.Idle && DropWhileCatchingUp.Contains(m.T))
+        if ((_phase != Phase.Idle || OldBoard.AwaitingReload) && DropWhileCatchingUp.Contains(m.T))
         {
             if (_dropped++ == 0) Plugin.Logger.LogInfo($"[RELOAD] Dropping live board traffic until caught up (first: '{m.T}')");
             return true;

@@ -44,7 +44,10 @@ internal static class ReinforcementSync
     // same wave for the same round.
     internal static void PinDraw(Mission mission, int round, int index)
     {
-        if (!Plugin.PinMissionRng.Value || !CoopNet.Connected || mission == null) return;
+        // A HOST ALONE PINS TOO, like the budget below: whoever joins later, and a battle
+        // resumed before anybody is back, must roll the waves that were rolled here. Unpinned,
+        // a host alone got other enemies than the saved battle had.
+        if (!Plugin.PinMissionRng.Value || (!CoopNet.Connected && !CoopNet.Hosting) || mission == null) return;
         try
         {
             var op = StrategyState.Get()?.Operations?.GetCurrentOperation();
@@ -157,7 +160,7 @@ internal static class ReinforcementSync
 
     internal static void Report(int round, int index, int strength, float mult, int result)
     {
-        if (!CoopNet.Connected) return;
+        if (!CoopNet.Connected && !CoopNet.Hosting) return;
         Plugin.Logger.LogInfo($"[REINF] group #{index} round={round} concurrentStrength={strength} "
             + $"mult={mult:0.##} -> {result}  ({(CoopNet.Mode == CoopMode.Host ? "H" : "G")})");
     }
