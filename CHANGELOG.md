@@ -10,6 +10,18 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.6.5 - 2027-01-01 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+- Loading back into a saved battle while the host was alone could bring other enemies than the battle had. The same could happen to a player who joined a battle that the host had started alone.
+- An airdropped squad could have a different number of soldiers on each PC.
+- Damage and kills of a squad were only counted right on the PC of the player who controls it, so the mission result differed and the host saved wrong numbers.
+- A crew that got out of its truck could be put back inside on the other PC.
+- Armour worn down by a hit could differ between PCs.
+- A player who came back while the host was still loading the battle could get a wrong message that their last order did not count.
+
 ## v5.6.4 - 2027-01-01 - MENACE v0.8.2
 
 Everyone in the session must update: players on different mod versions are refused.

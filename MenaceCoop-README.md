@@ -1,9 +1,18 @@
-﻿# MenaceCoop v5.6.4 (MelonLoader)
+﻿# MenaceCoop v5.6.5 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.6.5
+Everyone in the session must update.
+- Fixed: Loading back into a saved battle while the host was alone could bring other enemies than the battle had. The same could happen to a player who joined a battle that the host had started alone.
+- Fixed: An airdropped squad could have a different number of soldiers on each PC.
+- Fixed: Damage and kills of a squad were only counted right on the PC of the player who controls it, so the mission result differed and the host saved wrong numbers.
+- Fixed: A crew that got out of its truck could be put back inside on the other PC.
+- Fixed: Armour worn down by a hit could differ between PCs.
+- Fixed: A player who came back while the host was still loading the battle could get a wrong message that their last order did not count.
 
 ## What's new in v5.6.4
 Everyone in the session must update.
