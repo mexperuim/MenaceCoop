@@ -111,6 +111,7 @@ public class CoopRunner : MonoBehaviour
         LateOrders.Tick();
         Relay.DevTamperTick();
         BrowseTest.Tick();
+        WorkshopEventTest.Tick();
 #endif
         TryPendingAutoConnect();
         try { SharedLog.Tick(); UpdateShareLogUi(); } catch (Exception e) { Plugin.Logger.LogError($"[TICK] SharedLog: {e.Message}"); }

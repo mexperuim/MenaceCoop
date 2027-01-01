@@ -800,6 +800,11 @@ internal static class DesyncDetector
         return _byId.TryGetValue(coopId, out a) ? a : null;
     }
 
+    // A unit that dies in its own turn ends that turn from INSIDE Actor.Die: NextFaction
+    // runs while the unit is still listed, with its AP already at 0. A hash taken there
+    // describes a board no other machine has, and raised a false alarm (2026-12-31).
+    internal static int LastDeathFrame = -1;
+
     internal static void OnFactionSwitch(TacticalManager tm)
     {
         try
@@ -827,10 +832,14 @@ internal static class DesyncDetector
             bool boardMoving = false;
             try { boardMoving = TacticalManager.IsAnyActorMoving(); } catch { }
 
-            if (CoopNet.Mode == CoopMode.Host && !boardMoving && !BoardNotForOthers)
+            if (CoopNet.Mode == CoopMode.Host && !boardMoving && !BoardNotForOthers
+                && LastDeathFrame != UnityEngine.Time.frameCount)
             {
                 string key = $"{tm.GetRound()}:{tm.GetActiveFactionID()}";
                 CoopNet.Send(new CoopMsg { T = "hash", Data = key, Seed = ComputeStateHash(tm) });
+#if COOP_DEVTOOLS
+                LogSquads(tm, key, "sent");
+#endif
             }
 
             // Desync fixer, phase 1: the host periodically ships an authoritative
@@ -857,23 +866,74 @@ internal static class DesyncDetector
     // for anything that isn't a player unit (AI etc.).
     internal static int RosterIndexOf(Actor a)
     {
-        var ua = a?.TryCast<UnitActor>();
-        var leader = ua?.GetLeader();
-        if (leader == null) return -1;
-        var hired = StrategyState.Get()?.Roster?.GetHiredLeaders()
+        var leader = a?.TryCast<UnitActor>()?.GetLeader();
+        return leader == null ? -1 : RosterIndexOfLeader(leader);
+    }
+
+    // THE NUMBERS HOLD FOR THE WHOLE BATTLE. They used to be positions in the live list
+    // of hired leaders, and the engine takes a squad that dies for good out of that list:
+    // every squad behind it moved up one number, on each machine at its own moment (run
+    // 3p-20261231-203327: one squad's health went to another, a player's orders found no
+    // unit). Every machine enters the battle from the same save, so the list as it was at
+    // the start is the same everywhere. A leader hired later goes to the end.
+    private static readonly List<BaseUnitLeader> _frozen = new();
+    private static IntPtr _frozenFor;
+
+    private static Il2CppSystem.Collections.Generic.List<BaseUnitLeader> HiredNow()
+        => StrategyState.Get()?.Roster?.GetHiredLeaders()
             ?.TryCast<Il2CppSystem.Collections.Generic.List<BaseUnitLeader>>();
-        if (hired == null) return -1;
-        for (int i = 0; i < hired.Count; i++)
-            if (hired[i]?.Pointer == leader.Pointer) return i;
+
+    internal static void FreezeRoster()
+    {
+        _frozen.Clear();
+        _frozenFor = TacticalManager.Get()?.Pointer ?? IntPtr.Zero;
+        AppendHired();
+        Plugin.Logger.LogInfo($"[IDENT] Squad numbers fixed for this battle: {_frozen.Count} leader(s)");
+    }
+
+    private static void AppendHired()
+    {
+        var hired = HiredNow();
+        for (int i = 0; hired != null && i < hired.Count; i++)
+        {
+            var l = hired[i];
+            if (l != null && FrozenIndex(l.Pointer) < 0) _frozen.Add(l);
+        }
+    }
+
+    private static int FrozenIndex(IntPtr leader)
+    {
+        for (int i = 0; i < _frozen.Count; i++)
+            if (_frozen[i].Pointer == leader) return i;
         return -1;
+    }
+
+    private static void EnsureFrozen()
+    {
+        var battle = TacticalManager.Get()?.Pointer ?? IntPtr.Zero;
+#if COOP_DEVTOOLS
+        // "nobleedfix": number the squads as 5.6.0 does, by their place in the list of the moment.
+        if (DebugSync.Has("nobleedfix")) { _frozen.Clear(); _frozenFor = battle; AppendHired(); return; }
+#endif
+        if (battle != _frozenFor || _frozen.Count == 0) FreezeRoster();
+    }
+
+    internal static int RosterIndexOfLeader(BaseUnitLeader leader)
+    {
+        EnsureFrozen();
+        int idx = FrozenIndex(leader.Pointer);
+        if (idx >= 0) return idx;
+        AppendHired();
+        return FrozenIndex(leader.Pointer);
     }
 
     internal static UnitActor FindByRosterIndex(int idx)
     {
-        var hired = StrategyState.Get()?.Roster?.GetHiredLeaders()
-            ?.TryCast<Il2CppSystem.Collections.Generic.List<BaseUnitLeader>>();
-        if (hired == null || idx < 0 || idx >= hired.Count) return null;
-        var leader = hired[idx];
+        if (idx < 0) return null;
+        EnsureFrozen();
+        if (idx >= _frozen.Count) AppendHired();
+        if (idx >= _frozen.Count) return null;
+        var leader = _frozen[idx];
         var deployed = TacticalState.Get()?.GetDeployedUnitLeaders();
         if (deployed == null || leader == null) return null;
         for (int i = 0; i < deployed.Count; i++)
@@ -950,7 +1010,7 @@ internal static class DesyncDetector
         var sb = new System.Text.StringBuilder();
         // Header: the host's phase, round (diagnostic) and ACTIVE FACTION so a
         // guest whose cycle slipped can detect and correct it (see Tick).
-        sb.Append("F:").Append(tm.IsPlayerTurn() ? 1 : 0).Append(':').Append(tm.GetRound())
+        sb.Append("F:").Append(Replication.HostPhase(tm)).Append(':').Append(tm.GetRound())
           .Append(':').Append(tm.GetActiveFactionID())
           // FOURTH FIELD: which factions the host has GENUINELY FINISHED this
           // round -- every actor in them done. The guest's straggler failsafe
@@ -1158,6 +1218,7 @@ internal static class DesyncDetector
     }
 
     private static int _hostFactionId = int.MinValue;
+    internal static int HostFactionId => _hostFactionId;
     private static int _lastRoundWarned = -1;
 
     // Has the host already moved on from the faction we're sitting on? Used by
@@ -1666,8 +1727,16 @@ internal static class DesyncDetector
             {
                 _pendingSnapshot = null;               // stale -- predates a partner's move
             }
+            // AND FOR A PARTNER'S HIT (#91): a snapshot built before the hit gave the
+            // member its HP back 4 ms after the hit landed, so the next one killed it
+            // on the host only.
+            else if (_pendingSnapshotAt < Replication.LastRemoteHitAt)
+            {
+                _pendingSnapshot = null;               // stale -- predates a partner's hit
+            }
             else if (Replication.BoardSettled()
                 && Replication.DeferredCount == 0
+                && Replication.HitsQuiet()              // held, not thrown away: it may be the correction we asked for
                 && now - Replication.LastOrderSentAt > 2f)
             {
                 var snap = _pendingSnapshot;
@@ -2730,8 +2799,12 @@ internal static class DesyncDetector
         if (myKey != m.Data) return;                       // different moment entirely
         if (!Replication.BoardSettled() || Replication.DeferredCount > 0) return;
         if (UnityEngine.Time.realtimeSinceStartup - Replication.LastOrderSentAt < 1f) return;
+        if (Replication.RelayedMoveOffTarget()) return;    // already being put right
 
         int mine = ComputeStateHash(tm);
+#if COOP_DEVTOOLS
+        LogSquads(tm, m.Data, mine == m.Seed ? "same" : "DIFFERENT");
+#endif
         if (mine == m.Seed)
         {
             // Provably identical -- tell the host so it can checkpoint.
@@ -2994,6 +3067,31 @@ internal static class DesyncDetector
     // Kept: position and HP for everything (a genuine divergence), and AP for
     // PLAYER units only, where it is authoritative and does change what a player
     // can do. Dropped: AI action points.
+#if COOP_DEVTOOLS
+    // Every player squad with the number orders and damage use for it, at the moment the
+    // host's hash was taken (host) or compared (client): the lines must match across PCs.
+    private static void LogSquads(TacticalManager tm, string key, string what)
+    {
+        var rows = new List<string>();
+        foreach (var a in AllActors(tm))
+        {
+            try
+            {
+                int rid = a == null || a.IsDying() || !a.IsAlive() ? -1 : RosterIndexOf(a);
+                if (rid < 0) continue;
+                var p = a.GetLastTile()?.GetTilePos() ?? default;
+                var hp = new List<string>();
+                var els = a.GetElements();
+                for (int i = 0; els != null && i < els.Count; i++) hp.Add(els[i].GetHitpoints().ToString());
+                rows.Add($"#{rid} {TemplateNameOf(a)}@{p.x},{p.y} hp={string.Join("/", hp)} ap={a.GetActionPoints()}");
+            }
+            catch { }
+        }
+        rows.Sort(StringComparer.Ordinal);
+        Plugin.Logger.LogInfo($"[SQUADS] {key} {what} | {string.Join(" ; ", rows)}");
+    }
+#endif
+
     private static List<string> HashRows(TacticalManager tm)
     {
         var rows = new List<string>();

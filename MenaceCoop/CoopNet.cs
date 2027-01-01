@@ -178,6 +178,13 @@ internal static class CoopNet
         thread.Start();
     }
 
+#if COOP_DEVTOOLS
+    // A LOST link, not a player leaving: the mode stays Guest, and the usual
+    // reconnect waits until the test ends the outage.
+    internal static volatile bool DevOffline;
+    internal static void DevCutLink() { DevOffline = true; try { _client?.Close(); } catch { } }
+#endif
+
     internal static void Stop()
     {
         Interlocked.Increment(ref _generation);
@@ -647,6 +654,10 @@ internal static class CoopNet
     {
         while (!Stale(gen))
         {
+#if COOP_DEVTOOLS
+            while (DevOffline && !Stale(gen)) Thread.Sleep(200);
+            if (Stale(gen)) return;
+#endif
             TcpClient client = null;
             try
             {

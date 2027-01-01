@@ -26,8 +26,22 @@ internal static class MapLab
     private static float _aloneUpAt;
     private static readonly int[] Seeds = { 361877, 4602912, 77123456 };
 
+    internal static bool PlayerSwitch;       // the harness opens the battle, then the player's own auto combat switch fights it
+
     internal static void Tick()
     {
+        if (PlayerSwitch && SelfTest.OnDevRig)
+        {
+            int round = 0;
+            try { round = Il2CppMenace.Tactical.TacticalManager.Get()?.GetRound() ?? 0; } catch { }
+            if (round >= 1)
+            {
+                PlayerSwitch = false;
+                AutoCombatBridge.TheirEnabled = true;
+                Plugin.SelfTestAutoPlay.Value = false;
+                Say($"harness off, player's auto combat switch on: {SelfTest.PlayerAutoCombat}, harness {SelfTest.DevAutoPlay}, mode {CoopNet.Mode}, connected {CoopNet.Connected}");
+            }
+        }
         if (Alone == "later" && !_started && SelfTest.OnDevRig)
         {
             bool up = Il2CppMenace.Tactical.TacticalManager.Get()?.GetMap()?.IsReady() ?? false;

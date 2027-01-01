@@ -439,12 +439,31 @@ internal static class DebugSync
             int last = System.Math.Max(1, (Plugin.SelfTestPlayers?.Value ?? 2) - 1);
             float delay = 10f + (Peers.LocalSeat == last ? 0f : 4f);
             _rejoinAt = now + delay;
+#if COOP_DEVTOOLS
+            // "rejoin,linkcut": the link is lost, nobody pressed Disconnect; long enough for the
+            // host to come round to the lent squads.
+            if (Has("linkcut"))
+            {
+                _rejoinAt = now + (Has("shortcut") ? delay : 90f);
+                Plugin.Logger.LogWarning("[DEBUG] scenario rejoin,linkcut: link LOST, mode stays " + CoopNet.Mode);
+                CoopNet.DevCutLink();
+                return;
+            }
+#endif
             Plugin.Logger.LogWarning($"[DEBUG] scenario rejoin: guest DISCONNECTING mid-battle (reconnects in {delay:0} s)");
             CoopNet.Stop();
             return;
         }
         if (now < _rejoinAt) return;
         _rejoinStep = 2;
+#if COOP_DEVTOOLS
+        if (Has("linkcut"))
+        {
+            Plugin.Logger.LogWarning("[DEBUG] scenario rejoin,linkcut: link is back, mode " + CoopNet.Mode);
+            CoopNet.DevOffline = false;
+            return;
+        }
+#endif
         Plugin.Logger.LogWarning($"[DEBUG] scenario rejoin: guest RECONNECTING to {Plugin.HostAddress.Value}:{Plugin.Port.Value}");
         CoopNet.Start(CoopMode.Guest, Plugin.HostAddress.Value, Plugin.Port.Value);
     }
@@ -640,6 +659,122 @@ internal static class DebugSync
             _renamedCfg = true;
             Plugin.Logger.LogWarning("[DEBUG] scenario turnsoff: name changed in the settings, not in the panel");
             Plugin.PlayerName.Value = "Renamed";
+        }
+    }
+
+    // "panicall": in round 3 every player's squads panic once their turn is over, so the next
+    // round starts with no squad anyone can command.
+    private static readonly System.Collections.Generic.HashSet<System.IntPtr> _panicked = new();
+    private static void PanicAll(TacticalManager tm)
+    {
+        if (tm.GetRound() != 3 || TacticalManager.IsSkillBusy() || TacticalManager.IsAnyActorMoving()) return;
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            if (a == null || a.IsDying() || !Ownership.IsKnownPlayerUnit(a) || !Ownership.IsLocal(a) || !a.IsTurnDone() || !_panicked.Add(a.Pointer)) continue;
+            a.SetMorale(0);
+            if (a.GetMoraleState() != MoraleState.Fleeing) a.SetMoraleState(MoraleState.Fleeing);
+            Plugin.Logger.LogWarning($"[DEBUG] scenario panicall: '{DesyncDetector.TemplateNameOf(a)}' panics -- {a.GetMoraleState()}, faction {a.GetFactionID()}");
+        }
+    }
+
+    // "bleedout": the host's first squad falls the moment round 3 starts on the host, while
+    // the clients are still rolling theirs, and is left to bleed out.
+    private static bool _bled;
+    private static Menace.Strategy.BaseUnitLeader _bledLeader;
+    private static int _bledIdx = -1, _hitRound = -1;
+    private static void BleedOut(TacticalManager tm)
+    {
+        if (_bledLeader != null) HitSquadsBehind(tm);
+        if (_bled || tm.GetRound() != 3) return;
+        Actor first = null;
+        int lowest = int.MaxValue;
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            int rid = a == null || a.IsDying() ? -1 : DesyncDetector.RosterIndexOf(a);
+            if (rid < 0 || rid >= lowest || !Ownership.IsLocal(a)) continue;
+            if (a.TryCast<UnitActor>()?.GetLeader()?.TryCast<Menace.Strategy.SquadLeader>() == null) continue;   // a crew does not bleed
+            first = a; lowest = rid;
+        }
+        _bled = true;
+        if (first != null) { _bledLeader = first.TryCast<UnitActor>().GetLeader(); _bledIdx = lowest; }
+        if (first == null) { Plugin.Logger.LogWarning("[DEBUG] scenario bleedout: FAIL, the host has no squad"); return; }
+        Plugin.Logger.LogWarning($"[DEBUG] scenario bleedout: '{DesyncDetector.TemplateNameOf(first)}' (squad #{lowest}) falls");
+        var els = first.GetElements();
+        for (int i = els.Count - 1; i >= 0; i--)
+        {
+            var el = els[i];
+            if (el == null) continue;
+            _scriptedHit = true;
+            try { el.SetHitpoints(0); el.Die(); }
+            finally { _scriptedHit = false; }
+        }
+    }
+
+    // "bleedout", host: only the scenario's own hits hurt the squads, so that the ones behind
+    // the dead one live on and keep getting orders.
+    private static bool _scriptedHit;
+    internal static bool Shielded(Actor a)
+        => !_scriptedHit && a != null && LocalOn && CoopNet.Mode == CoopMode.Host && Has("bleedout") && Ownership.IsKnownPlayerUnit(a);
+
+    // "latefall": player 2 starts round 3 four seconds after the host, so the squad that falls
+    // in the host's round 3 falls there in round 2.
+    private static float _holdSince;
+    internal static bool HoldRoundStart(TacticalManager tm)
+    {
+        if (HoldForPanic(tm)) return true;
+        if (tm == null || !LocalOn || Peers.LocalSeat != 1 || !Has("latefall") || tm.GetRound() != 2 || DesyncDetector.HostRound < 3) return false;
+        float now = Time.realtimeSinceStartup;
+        if (_holdSince == 0f) { _holdSince = now; Plugin.Logger.LogWarning("[DEBUG] scenario latefall: holding the start of round 3"); }
+        return now - _holdSince < 4f;
+    }
+
+    // "panicall": player 2, whose squad runs, starts round 4 only when the host has nobody else
+    // left and waits for that squad (or after 60 s).
+    private static float _panicHoldSince, _hostWaitsSince;
+    private static bool _panicHoldOver;
+    private static bool HoldForPanic(TacticalManager tm)
+    {
+        if (tm == null || _panicHoldOver || !LocalOn || Peers.LocalSeat != 1 || !Has("panicall") || tm.GetRound() != 3 || DesyncDetector.HostRound < 4) return false;
+        float now = Time.realtimeSinceStartup;
+        if (_panicHoldSince == 0f) { _panicHoldSince = now; Plugin.Logger.LogWarning("[DEBUG] scenario panicall: holding the start of round 4"); }
+        if (DesyncDetector.HostFactionId != 2) _hostWaitsSince = 0f;
+        else if (_hostWaitsSince == 0f) _hostWaitsSince = now;
+        bool waits = _hostWaitsSince > 0f && now - _hostWaitsSince >= 3f;
+        if (!waits && now - _panicHoldSince < 60f) return true;
+        _panicHoldOver = true;
+        Plugin.Logger.LogWarning($"[DEBUG] scenario panicall: round 4 starts here after {now - _panicHoldSince:F0} s -- {(waits ? "the host waits for the panicked squad" : "FAIL, the host never waited")}");
+        return false;
+    }
+
+    // From round 5: every round the host's engine lands a small hit on each squad numbered
+    // behind the fallen one. The same squads must lose the same health on every PC.
+    private static void HitSquadsBehind(TacticalManager tm)
+    {
+        int round = tm.GetRound();
+        if (round < 5 || round == _hitRound || !tm.IsPlayerTurn() || TacticalManager.IsSkillBusy() || TacticalManager.IsAnyActorMoving()) return;
+        var hired = Menace.States.StrategyState.Get()?.Roster?.m_HiredLeaders;
+        if (hired == null) return;
+        bool gone = true;
+        for (int i = 0; i < hired.Count; i++)
+            if (hired[i] != null && hired[i].Pointer == _bledLeader.Pointer) gone = false;
+        _hitRound = round;
+        Actor foe = null;
+        var squads = new System.Collections.Generic.List<Actor>();
+        foreach (var a in DesyncDetector.AllActors(tm))
+        {
+            if (a == null || a.IsDying() || !a.IsAlive()) continue;
+            if (Ownership.IsKnownPlayerUnit(a)) squads.Add(a);
+            else if (foe == null && tm.GetFaction(a.GetFactionID())?.TryCast<Menace.Tactical.AI.AIFaction>()?.IsAlliedWithPlayer() == false) foe = a;
+        }
+        if (foe == null) { Plugin.Logger.LogWarning("[DEBUG] scenario bleedout: no enemy left to hit with"); return; }
+        foreach (var a in squads)
+        {
+            int before = a.GetHitpoints();
+            _scriptedHit = true;
+            try { a.OnDamageReceived(foe, null, new DamageInfo { Damage = 3, ArmorPenetration = 999, IsAbleToPenetrate = true, TargetTile = a.GetLastTile() }); }
+            finally { _scriptedHit = false; }
+            Plugin.Logger.LogWarning($"[DEBUG] scenario bleedout: squad #{_bledIdx} {(gone ? "is dead for good" : "still bleeds")}; round {round}: hit "
+                + $"'{DesyncDetector.TemplateNameOf(a)}' (squad #{DesyncDetector.RosterIndexOf(a)}) {before} -> {a.GetHitpoints()}");
         }
     }
 
@@ -1395,7 +1530,35 @@ internal static class DebugSync
     // Watch for the hourglass: [WATCHDOG], and "Host passed the turn" / "Left AI
     // faction N to follow the host".
     private static int _passRound = -1;
-    private static void PassScenario(TacticalManager tm)
+    private static void PassScenario(TacticalManager tm) => PressPassOnce(tm);
+
+    // "stuckai" (#81): in round 3 the host's first AI side stops thinking until the battle
+    // moves on to another side. Only the watchdog can then get the game going again.
+    private static int _stuckSide = -1;
+    private static bool _stuckOver;
+    internal static bool AiStuck()
+    {
+        if (_stuckOver || CoopNet.Mode != CoopMode.Host || !Has("stuckai")) return false;
+        try
+        {
+            var tm = TacticalManager.Get();
+            if (tm == null || tm.GetRound() < 3) return false;
+            int side = tm.GetActiveFaction()?.GetIndex() ?? -1;
+            if (_stuckSide < 0)
+            {
+                if (tm.IsPlayerTurn()) return false;
+                _stuckSide = side;
+                Plugin.Logger.LogWarning($"[DEBUG] scenario stuckai: side {side} stops thinking in round {tm.GetRound()}");
+            }
+            if (side == _stuckSide) return true;
+            _stuckOver = true;
+            Plugin.Logger.LogWarning($"[DEBUG] scenario stuckai: the battle moved on to side {side}");
+        }
+        catch { }
+        return false;
+    }
+
+    private static void PressPassOnce(TacticalManager tm)
     {
         int r;
         try { r = tm.GetRound(); } catch { return; }
@@ -1470,6 +1633,10 @@ internal static class DebugSync
 
         // "dronegrant": grant the drone skills only and let the AutoCombat brain
         // deploy and command them (user, 2026-09-27: drive drones like a player).
+#if COOP_DEVTOOLS
+        if (LocalOn && Has("panicall") && tm != null && CoopNet.Connected) PanicAll(tm);
+        if (LocalOn && Has("bleedout") && tm != null && CoopNet.Connected && CoopNet.Mode == CoopMode.Host) BleedOut(tm);
+#endif
         if (LocalOn && (Has("drones") || Has("dronegrant")) && tm != null && CoopNet.Connected) DroneScenario(tm);
         if (LocalOn && Has("strike") && tm != null && CoopNet.Connected) StrikeScenario(tm);
         if (LocalOn && Has("ocimix") && tm != null && CoopNet.Connected) OciMixScenario(tm);
@@ -1492,6 +1659,9 @@ internal static class DebugSync
             && (Peers.LocalSeat == System.Math.Max(1, (Plugin.SelfTestPlayers?.Value ?? 2) - 1)
                 || (Has("rejoin2") && Peers.LocalSeat == System.Math.Max(1, (Plugin.SelfTestPlayers?.Value ?? 2) - 2))))
             GuestRejoin(tm);
+#if COOP_DEVTOOLS
+            OldBoard.DevTick(tm);
+#endif
         if (LocalOn && Has("oci") && tm != null && CoopNet.Connected) OciScenario(tm);
         if (LocalOn && Has("wreck") && tm != null && CoopNet.Connected) WreckScenario(tm);
         if (LocalOn && Has("queen") && tm != null && CoopNet.Connected) QueenScenario(tm);

@@ -110,5 +110,39 @@ internal static class LootSyncPatches
 {
     [HarmonyPatch(typeof(Menace.UI.MissionResult.MissionResultUIScreen), nameof(Menace.UI.MissionResult.MissionResultUIScreen.OnOpened))]
     [HarmonyPrefix]
-    private static void BeforeResultScreen() => LootSync.ApplyBeforeResultScreen();
+    private static void BeforeResultScreen()
+    {
+        LootSync.ApplyBeforeResultScreen();
+#if COOP_DEVTOOLS
+        try { LogResult(); } catch (Exception e) { Plugin.Logger.LogWarning($"[RESULT] {e.Message}"); }
+#endif
+    }
+
+#if COOP_DEVTOOLS
+    // #86: what each machine's result screen is built from. The lines must be the same on every PC.
+    private static void LogResult()
+    {
+        var st = StrategyState.Get();
+        var r = st?.GetLastMissionResult();
+        if (r == null) { Plugin.Logger.LogWarning("[RESULT] no mission result here"); return; }
+        var s = r.GetStats();
+        Plugin.Logger.LogInfo($"[RESULT] mission {r.GetMissionIdx()} points {r.GetRewardPoints()}/{r.GetMaxRewardPoints()} primary={r.ArePrimaryObjectivesCompleted()} "
+            + $"rounds={s.Rounds} buildings={s.BuildingsDestroyed} losses={s.CasualtiesFraction:F2} civilians={s.CivilianCasualtiesFraction:F2} "
+            + $"deadliness={s.DeadlinessFraction:F2} loot={r.GetLoot()?.Count ?? -1} moodDone={r.AreEmotionalTriggersExecuted()}");
+        var hired = st.Roster.m_HiredLeaders;
+        for (int i = 0; i < hired.Count; i++)
+        {
+            var l = hired[i];
+            var v = l?.GetStatistics()?.m_LastMissionValues;
+            if (v == null) continue;
+            var sb = new System.Text.StringBuilder();
+            for (int k = 0; k < v.Length; k++)
+                if (v[k] != 0) sb.Append($" {(Menace.Strategy.UnitStatistic)k}={v[k]}");
+            var mood = l.GetEmotionalStates()?.m_States;
+            for (int k = 0; mood != null && k < mood.Count; k++)
+                sb.Append($" mood:{mood[k]?.GetTemplate()?.GetID()}({mood[k]?.GetRemainingDuration()})");
+            Plugin.Logger.LogInfo($"[RESULT] leader {i} {l.GetTemplate()?.GetID()}:{sb}");
+        }
+    }
+#endif
 }

@@ -527,6 +527,15 @@ internal static class TurnControl
         if (!Enabled || CoopNet.Mode == CoopMode.Host) return;
         int now = m.Prm - 1;
         bool beat = m.Data == BeatTag;
+#if COOP_DEVTOOLS
+        // Scenario "missctrl" (#115): this PC misses every change of turn in rounds 2 to 4.
+        // Only the host's repeat may then put it right.
+        if (!beat && m.Prm - 1 != _holder && DebugSync.Has("missctrl") && (TacticalManager.Get()?.GetRound() ?? 0) is >= 2 and <= 4)
+        {
+            Plugin.Logger.LogWarning($"[DEBUG] scenario missctrl: missed 'Control -> Player {m.Prm}'");
+            return;
+        }
+#endif
         // The ack for a pending pass request -- including the corrective
         // re-broadcast the host sends when the two sides disagreed.
         if (!beat) _passRequestedAt = -1f;

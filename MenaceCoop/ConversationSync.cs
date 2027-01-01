@@ -59,6 +59,7 @@ internal static class ConversationSync
     }
 
     internal static bool ScreenOpen => OpenScreen() != null;
+    internal static ConversationPresenter HostPresenter => OpenScreen()?.GetPresenter();   // tests
     private static ConversationUIScreen OpenScreen()
     {
         try

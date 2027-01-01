@@ -568,6 +568,7 @@ internal static class SessionSync
         _harnessWaitSince = Time.realtimeSinceStartup;
         Plugin.Logger.LogInfo("[SESSION] Guest battle starting; entry load screen cleared, will confirm ready once settled");
         LogVehicleLoadouts("battle start");
+        if (!GuestReload.GuestCatchingUp) OldBoard.Fresh();   // else once it has caught up
         GuestReload.OnGuestBattleStarted();
         // No holder carried over from the last battle; the host's repeat names
         // the real one within seconds.

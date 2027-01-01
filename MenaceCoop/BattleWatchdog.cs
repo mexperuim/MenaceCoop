@@ -44,6 +44,9 @@ internal static class BattleWatchdog
     {
         get
         {
+#if COOP_DEVTOOLS
+            if (DebugSync.Has("stuckai")) return 30f;
+#endif
             float v = Plugin.StallRecoverySeconds != null ? Plugin.StallRecoverySeconds.Value : 180f;
             return v < 30f ? 30f : v;   // a floor, so a stray 0 cannot make it fire constantly
         }
@@ -90,6 +93,22 @@ internal static class BattleWatchdog
                         h = h * 31 + a.GetActionPoints();
                     }
                     catch { }
+                }
+            }
+            catch { }
+            // While an AI side is acting, its own units are what moves the battle on:
+            // a side of gunners that only shoots must not look frozen.
+            try
+            {
+                if (!tm.IsPlayerTurn())
+                {
+                    var theirs = tm.GetActiveFaction()?.GetActors();
+                    for (int i = 0; theirs != null && i < theirs.Count; i++)
+                    {
+                        var a = theirs[i];
+                        if (a == null) continue;
+                        try { h = h * 31 + a.GetActionPoints() * 2 + (a.IsTurnDone() ? 1 : 0); } catch { }
+                    }
                 }
             }
             catch { }
@@ -175,7 +194,15 @@ internal static class BattleWatchdog
         // A genuine lock-up still escalates: the starvation case that this exists to
         // catch is precisely one where the holder has nothing left to act with while
         // their partner is stuck waiting, and that reads false here.
-        if (TurnControl.HolderCanStillAct(tm))
+        //
+        // ONLY WHILE THE PLAYERS ARE THE ONES TO ACT (player report 2026-10-20, #81).
+        // With the battle stuck on an AI side (militia wiped out, a squad fleeing)
+        // the holder usually still has squads, so this held the clock for ever, while
+        // nobody could act: PASS TURN was grey on every screen and nothing recovered.
+        bool playersPhase = PlayersPhase(tm);
+        bool paused = false;
+        try { paused = tm.IsPaused(); } catch { }
+        if (paused || (playersPhase && TurnControl.HolderCanStillAct(tm)))
         {
             _changedAt = now;
             _escalations = 0;
@@ -195,8 +222,13 @@ internal static class BattleWatchdog
 
         try
         {
+            if (!playersPhase && CoopNet.Mode == CoopMode.Host)
+            {
+                EndStuckAiTurn(tm, wholeSide: _escalations > 1);
+                CoopRunner.ShowDesyncWarning("The enemy or allied turn was stuck -- moving on...");
+            }
             // FIRST ATTEMPT: assume the boards disagree, and reconcile them.
-            if (_escalations == 1)
+            else if (_escalations == 1)
             {
                 // SOFT only. This used to push a HARD restore (host) or start a
                 // sync pause (guest), and a hard restore overwrites the guest's own
@@ -230,6 +262,54 @@ internal static class BattleWatchdog
             Plugin.Logger.LogError(
                 $"[WATCHDOG] Board STILL unchanged after {_escalations} recovery attempts " +
                 $"({stuckFor:F0}s) -- this is an unhandled deadlock class, not drift.");
+    }
+
+    // Whose phase is it? The host's answer counts: a client's own cursor can lag.
+    private static bool PlayersPhase(TacticalManager tm)
+    {
+        try
+        {
+            if (CoopNet.Mode == CoopMode.Guest && DesyncDetector.HostPhaseKnown) return DesyncDetector.HostIsInPlayerPhase;
+            return tm.IsPlayerTurn();
+        }
+        catch { return true; }      // unknown: leave the players alone
+    }
+
+    // HOST ONLY. An AI side that has done nothing for the whole stall time: end the turn of
+    // the unit it is stuck on (second time: of all its units) and let the engine go on to
+    // the next side, as it does after every AI unit. Clients follow through "aiadvance".
+    private static void EndStuckAiTurn(TacticalManager tm, bool wholeSide)
+    {
+        var side = tm.GetActiveFaction();
+        if (side == null || tm.IsPlayerTurn()) return;
+        int was = side.GetIndex(), ended = 0;
+        var actors = new System.Collections.Generic.List<Actor>();
+        if (wholeSide)
+        {
+            var all = side.GetActors();
+            for (int i = 0; all != null && i < all.Count; i++) actors.Add(all[i]);
+        }
+        else
+        {
+            var active = tm.GetActiveActor();
+            if (active != null && active.GetFactionID() == was) actors.Add(active);
+        }
+        foreach (var a in actors)
+        {
+            try
+            {
+                if (a == null || a.IsDying() || a.IsTurnDone()) continue;
+                a.SetTurnDone(true);
+                a.MarkAsHasActed();
+                ended++;
+            }
+            catch { }
+        }
+        // Ending the unit's turn may already have moved the battle on.
+        bool movedOn = tm.GetActiveFaction()?.GetIndex() != was;
+        if (!movedOn) tm.NextFaction();
+        Plugin.Logger.LogWarning($"[WATCHDOG] AI side {was} was stuck: ended {ended} unit turn(s), "
+            + $"{(movedOn ? "the engine moved on" : "called the next side")} -> side {SafeFaction(tm)}, round {SafeRound(tm)}");
     }
 
     private static string SafeRound(TacticalManager tm)

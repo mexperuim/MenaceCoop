@@ -245,6 +245,9 @@ internal static class Replication
 
     internal static bool ShouldSwallowDamage(Actor victim)
     {
+#if COOP_DEVTOOLS
+        if (DebugSync.Shielded(victim)) return true;
+#endif
         if (_suppressElementDamage) return true;
         if (StructureSync.SwallowCollapseHit(victim)) return true;
 
@@ -401,6 +404,7 @@ internal static class Replication
     {
         if (ApplyingRemote || !CoopNet.Connected) return false;
         if (SyncPauseActive) return Muted("sync pause active");
+        if (OldBoard.Here) return Muted("this battle is behind the host's");
         if (SessionSync.HostHoldFire) return Muted("host hold-fire (waiting for guest to load)");
         if (LockHeldByPartner) return Muted("partner holds the action lock");
         // MUST mirror ActionBlockedByLock exactly: the input hold and this gate
@@ -436,10 +440,35 @@ internal static class Replication
     private static int _hostPhaseSent = -1;
     private static float _hostPhaseSentAt;
 
+    // 1: the players may act. That is the player turn, and also an AI faction that waits only
+    // for a client's panicked squad: its owner ends its turn, but every client held its
+    // orders because "the enemy is acting". With no other squad left the battle stood still
+    // until the watchdog came after three minutes (runs 3p-20261231-230053 and -235748).
+    internal static int HostPhase(TacticalManager tm)
+    {
+        if (tm.IsPlayerTurn()) return 1;
+        if (DebugSync.Has("nophasefix")) return 0;   // as 5.6.0 does
+        try
+        {
+            if (!Ownership.Active) return 0;
+            var actors = tm.GetActiveFaction()?.GetActors();
+            bool waits = false;
+            for (int i = 0; actors != null && i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a == null || a.IsDying() || a.IsTurnDone()) continue;
+                if (!Ownership.IsKnownPlayerUnit(a) || Ownership.IsLocal(a)) return 0;
+                waits = true;
+            }
+            return waits ? 1 : 0;
+        }
+        catch { return 0; }
+    }
+
     internal static void SendHostPhaseIfChanged(TacticalManager tm, bool heartbeat = false)
     {
         if (CoopNet.Mode != CoopMode.Host || !CoopNet.Connected || tm == null) return;
-        int phase = tm.IsPlayerTurn() ? 1 : 0;
+        int phase = HostPhase(tm);
         float now = UnityEngine.Time.realtimeSinceStartup;
         if (phase == _hostPhaseSent && !(heartbeat && now - _hostPhaseSentAt >= 2f)) return;
         _hostPhaseSent = phase;
@@ -502,6 +531,9 @@ internal static class Replication
                 : "GAME PAUSED -- resolving a desync";
             return true;
         }
+
+        // Must match ShouldBroadcastOrder (#116).
+        if (OldBoard.Here) { CoopNet.Status = OldBoard.Text; return true; }
 
         // HOLD-FIRE MUST BLOCK LOCALLY TOO. ShouldBroadcastOrder refuses to send
         // while the guest is still loading in, but this gate did not refuse the
@@ -991,6 +1023,9 @@ internal static class Replication
             // round 1 -- not retrying", pinned there while the host reached 3.
             if (CoopNet.Mode == CoopMode.Guest)
             {
+#if COOP_DEVTOOLS
+                if (DebugSync.HoldRoundStart(tm)) return;
+#endif
                 int aheadCheck = DesyncDetector.HostRound;
                 if (aheadCheck > 0 && tm.GetRound() >= aheadCheck)
                 {
@@ -1759,6 +1794,9 @@ internal static class Replication
             && SessionSync.GuestBattleReady && !SyncPauseActive && !PartnerMissionOver)
         {
             var tm = TacticalManager.Get();
+#if COOP_DEVTOOLS
+            if (DebugSync.HoldRoundStart(tm)) tm = null;
+#endif
             if (tm != null)
             {
                 try
@@ -2593,6 +2631,7 @@ internal static class Replication
     // When a partner's move/landing last arrived (DesyncDetector drops a held
     // snapshot older than it -- see there).
     internal static float LastRemoteMoveAt = -1f;
+    internal static float LastRemoteHitAt = -1f;   // the same for its hits and deaths (#91)
     internal static float LastRemoteOrderAppliedAt;
 
     // SYNC PAUSE: while active, BOTH machines freeze -- no local orders, no AI
@@ -2965,6 +3004,52 @@ internal static class Replication
         return false;
     }
 
+    // The mover has reported that it arrived: a unit that stands still elsewhere
+    // here is wrong now, not in three seconds.
+    private static void HurryRelayedMoveCheck(Actor a)
+    {
+        float soon = UnityEngine.Time.realtimeSinceStartup + 0.6f;
+        for (int i = 0; i < _relayedMoves.Count; i++)
+        {
+            var e = _relayedMoves[i];
+            if (e.a == null || e.a.Pointer != a.Pointer || e.due <= soon) continue;
+            e.due = soon;
+            _relayedMoves[i] = e;
+        }
+    }
+
+    // A replayed walk that has not reached its tile yet (VerifyRelayedMoves will put it there).
+    internal static bool RelayedMoveOffTarget()
+    {
+        foreach (var e in _relayedMoves)
+        {
+            if (e.a == null || e.enter) continue;
+            try
+            {
+                var p = e.a.GetLastTile()?.GetTilePos();
+                if (p != null && (p.Value.x != e.x || p.Value.y != e.y)) return true;
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    // START A REPLAYED WALK FROM THE MOVER'S AP, as the replayed skills do. The
+    // client never runs the AI's turn start, so a squad fresh out of a truck had
+    // 100 AP here against 30 on the host, and 30 against 60 a round later: with
+    // too little the walk was refused or stopped half way.
+    private static void AlignApBeforeMove(Actor actor, CoopMsg m)
+    {
+        try
+        {
+            int before = actor.GetActionPoints();
+            if (m.Ap < 0 || before == m.Ap || !ApValueIsSafe(actor, m.Ap)) return;
+            actor.SetActionPoints(m.Ap, true);
+            Plugin.Logger.LogInfo($"[SYNC] AP before a relayed move aligned to the mover's: {before} -> {m.Ap}");
+        }
+        catch { }
+    }
+
     internal static void VerifyRelayedMoves()
     {
         if (_relayedMoves.Count == 0) return;
@@ -3273,6 +3358,8 @@ internal static class Replication
         }
         if (m.T == "move" || m.T == "moveskill" || m.T == "land")
             LastRemoteMoveAt = UnityEngine.Time.realtimeSinceStartup;
+        if (m.T == "ehp" || m.T == "edie")
+            LastRemoteHitAt = UnityEngine.Time.realtimeSinceStartup;
         switch (m.T)
         {
             case "hello":
@@ -3381,7 +3468,16 @@ internal static class Replication
                 break;
 
             case "terrain":
-                TerrainCheck.OnRemote(m.Data);
+                TerrainCheck.OnRemote(m.Data, m.Prm);
+                break;
+
+            case BleedOutSync.Msg:
+                BleedOutSync.HandleRemote(m);
+                break;
+
+            case "hcrm":
+            case "featrm":
+                GuestReload.OnRemoteCoverRemoved(m);
                 break;
 #if COOP_DEVTOOLS
             case "mapcheck":
@@ -3582,6 +3678,11 @@ internal static class Replication
                 break;
 
             case "ready":
+                if (CoopNet.Mode == CoopMode.Host && OldBoard.ReadyTooEarly(SenderSeat(m)))
+                {
+                    Plugin.Logger.LogInfo($"[RELOAD] {Peers.NameOf(SenderSeat(m))} said ready on the old board -- waiting for the new one");
+                    break;
+                }
                 Plugin.Logger.LogInfo("[SESSION] Partner is in the battle");
                 if (CoopNet.Mode == CoopMode.Host)
                 {
@@ -3613,6 +3714,7 @@ internal static class Replication
                 if (CoopNet.Mode == CoopMode.Host)
                 {
                     CoopNet.SendTo(new CoopMsg { T = "ready" }, SenderSeat(m));
+                    OldBoard.OnReady(SenderSeat(m));
                     GuestReload.OnPartnerReady(SenderSeat(m));   // a reloaded guest is back in: resume
                     // The roster and terrain manifests are NOT published here.
                     // This handshake fires once per SESSION, so publishing from
@@ -4161,6 +4263,7 @@ internal static class Replication
                     // the LAST tile, which is still set for a unit that has left,
                     // so it would not have caught this and would only look like
                     // it had.
+                    AlignApBeforeMove(actor, m);
                     bool accepted;
                     try
                     {
@@ -4238,6 +4341,7 @@ internal static class Replication
                 {
                     Reseed(m.Seed);
                     ApplyContainer(actor, m, dest);   // building entry, if any
+                    AlignApBeforeMove(actor, m);
                     IMovementSkill ms = null;
                     if (!string.IsNullOrEmpty(m.SkillId))
                         ms = actor.GetSkills()?.GetSkillByID(m.SkillId)?.TryCast<IMovementSkill>();
@@ -4301,7 +4405,7 @@ internal static class Replication
                     if (ContainerSync.IsContained(actor)) break;
                     var pos = actor.GetLastTile()?.GetTilePos();
                     if (pos != null && pos.Value.x == m.AX && pos.Value.y == m.AY) break;   // already right
-                    if (walkingThere) break;
+                    if (walkingThere) { HurryRelayedMoveCheck(actor); break; }
                     var dest = GetTile(m.AX, m.AY);
                     if (!TileFree(dest)) break;                     // let the healer sort it
                     ApplyingRemote = true;
@@ -4827,7 +4931,7 @@ internal static class ReplicationPatches
         Replication.AcquireActionLock();
         int seed = Replication.NewSeed();
         Replication.Reseed(seed);
-        var msg = new CoopMsg { T = "move", Seed = seed, AX = ax, AY = ay, TX = tx, TY = ty, MoveAction = (int)_action, MoveFlags = (int)_flags };
+        var msg = new CoopMsg { T = "move", Seed = seed, AX = ax, AY = ay, TX = tx, TY = ty, MoveAction = (int)_action, MoveFlags = (int)_flags, Ap = ApOf(__instance) };
         Replication.StampIds(msg, __instance);
         Replication.StampContainer(msg, __instance);
         __state = msg;   // sent by SendAcceptedMove, only if the engine takes it
@@ -4887,7 +4991,7 @@ internal static class ReplicationPatches
         int seed = Replication.NewSeed();
         Replication.Reseed(seed);
         MarkApFollowUp(__instance);
-        var msg = new CoopMsg { T = "moveskill", Seed = seed, AX = ax, AY = ay, TX = tx, TY = ty, MoveAction = (int)_action, MoveFlags = (int)_flags, SkillId = skillId };
+        var msg = new CoopMsg { T = "moveskill", Seed = seed, AX = ax, AY = ay, TX = tx, TY = ty, MoveAction = (int)_action, MoveFlags = (int)_flags, SkillId = skillId, Ap = ApOf(__instance) };
         Replication.StampIds(msg, __instance);
         Replication.StampContainer(msg, __instance);
         CoopNet.Send(msg);
@@ -4901,6 +5005,7 @@ internal static class ReplicationPatches
     // immediately afterwards, so the partner's copy of that unit ends the action
     // with exactly the sender's AP instead of its own re-derived figure.
     private static Actor _apFollowUp;
+    private static int ApOf(Actor a) { try { return a.GetActionPoints(); } catch { return -1; } }
 
     internal static void MarkApFollowUp(Actor a) => _apFollowUp = a;
 
@@ -5553,8 +5658,10 @@ internal static class ReplicationPatches
     // can be told to start the identical one after its sync load.
     [HarmonyPatch(typeof(MissionPrepUIScreen), nameof(MissionPrepUIScreen.StartMission))]
     [HarmonyPrefix]
-    private static void CaptureMissionLaunch()
+    [HarmonyPriority(Priority.Low)]   // after BlockGuestManualLaunch
+    private static void CaptureMissionLaunch(bool __runOriginal)
     {
+        if (!__runOriginal) return;   // the launch was refused: nothing starts
         // v0.8.0: StartMission is static -- no __instance; read the open prep screen.
         var mission = UiAutopilot.TopScreenAs<MissionPrepUIScreen>()?.GetMission();
         if (mission == null) return;
@@ -6110,6 +6217,9 @@ internal static class ReplicationPatches
         // A resumed battle is catching up to its saved round: the AI must not act
         // on the half-restored board (works solo too, unlike the sync pause).
         if (BattleSave.Restoring || GuestReload.LocalCatchingUp) return false;
+#if COOP_DEVTOOLS
+        if (DebugSync.AiStuck()) return false;
+#endif
         // Rollover pump window: the engine needs its own pipeline running to
         // perform the round rollover; AI behavior stays dead via AiPatches.
         if (Replication.RolloverPumpActive) return true;

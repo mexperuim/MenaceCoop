@@ -10,6 +10,23 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.6.1 - 2027-01-01 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+
+- After a squad died for good, orders and health could go to the wrong squad, or orders were lost.
+- A downed squad now bleeds out after the same number of rounds on every PC.
+- After FIX DESYNC or a rejoin, orders given before the reload are no longer carried out on the new board.
+- After FIX DESYNC or a rejoin, a player whose PC loads slowly could get an empty battle and a lost mission, and the others waited for that player without end.
+- When the only squads left were panicked and belonged to a joined player, the battle stood still for minutes. It now goes on at once.
+- A battle stuck on an enemy or allied turn (PASS TURN grey for everybody) now moves on by itself: the host ends the stuck turn after the stall time in the settings (3 minutes by default).
+- Health jumping back for a moment after a hit should no longer happen: an older state from the host is now ignored. We could not make it happen on purpose, so tell us if you still see it.
+- Enemy squads that had just left a truck could have more action points on one PC than on another.
+- Cover destroyed on the host's PC is now removed on the other players' PCs at the same moment.
+- Fewer false desync alarms: maps are compared only for the same round, and never while a unit is dying.
+
 ## v5.6.0 - 2026-12-31 - MENACE v0.8.2
 
 Everyone in the session must update: players on different mod versions are refused.

@@ -268,6 +268,7 @@ internal static class Peers
         DrainLost();
         link.Seat = seat;
         LastAdmitted = seat;
+        OldBoard.Mark(seat, "joined during the battle");
         _nameBySeat[seat] = hello.Name;
         hello.From = seat;
         Plugin.Logger.LogInfo($"[PEER] {hello.Name ?? "player"} (link {link.Id}) {(known ? "rejoined" : "admitted")} -> seat {seat}"
@@ -407,6 +408,7 @@ internal static class Peers
                 // Log pieces: limited per player, and passed on, by SharedLog itself.
                 if (m.T == SharedLog.MsgType) { SharedLog.HandleOnHost(link.Seat, m); return false; }
                 if (Relay.Refuse(m)) return false;
+                if (OldBoard.Refuse(m)) return false;
             }
             Relay.MaybeForward(m);
             if (m.To > 0) return false;           // client-to-client: forwarded, not ours
