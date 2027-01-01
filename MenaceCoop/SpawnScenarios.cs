@@ -476,7 +476,6 @@ internal static class SpawnScenarios
                 catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario crush: {e.GetType().Name}"); }
         Plugin.Logger.LogInfo($"[DEBUG] scenario crush: {gone} ground feature(s) flattened in round {tm.GetRound()}");
     }
-#endif
     // "twicemorale": a host squad loses morale in a hit, recovers on every PC by itself (not
     // relayed), then loses the same amount again. The second loss has to arrive too.
     private static int _tmStep;
@@ -566,6 +565,7 @@ internal static class SpawnScenarios
         catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario rotate: step {_rotStep} threw {e.GetType().Name}: {e.Message}"); }
         _rotStep++;
     }
+#endif
 
     private static Actor First(IEnumerable<Actor> e) { foreach (var a in e) return a; return null; }
 
