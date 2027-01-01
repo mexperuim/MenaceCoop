@@ -1094,7 +1094,10 @@ internal static class DesyncDetector
             try { dir = (int)a.GetDirection(); } catch { }
             sb.Append(',').Append(done).Append(',').Append(sup).Append(',').Append(mor)
               .Append(',').Append(stance).Append(',').Append(dir)
-              .Append(',').Append(ContainerRef(a)).Append(';');
+              .Append(',').Append(ContainerRef(a));
+            int arm = -1;
+            try { arm = a.GetArmorDurability(); } catch { }
+            sb.Append(',').Append(arm).Append(';');
         }
         if (noId > 0)
             Plugin.Logger.LogWarning($"[DESYNC] Snapshot: {noId} unit(s) have NO stable id -- these can only be matched by type+position on restore");
@@ -2426,7 +2429,7 @@ internal static class DesyncDetector
     // Per (actor, field) count of consecutive attempts at the SAME target value.
     // Reset whenever the target changes -- that is new information, not a retry.
     private static readonly System.Collections.Generic.Dictionary<(System.IntPtr, int), (int want, int tries)> _stateTries = new();
-    private static readonly string[] _stateNames = { "suppression", "morale", "stance", "facing" };
+    private static readonly string[] _stateNames = { "suppression", "morale", "stance", "facing", "armour" };
 
     internal static void ResetStateRetries() => _stateTries.Clear();
 
@@ -2570,6 +2573,14 @@ internal static class DesyncDetector
             if (!hard) LogCombatObserved(actor, f, who);
             bool writeState = hard || Plugin.CorrectCombatState == null || Plugin.CorrectCombatState.Value;
             if (!writeState) return fixes;
+            // Armour that an effect wore down on one machine only; a hit's wear is relayed ("earm").
+            if (f.Length >= 16 && int.TryParse(f[15], out int arm) && arm >= 0
+                && actor.GetArmorDurability() != arm
+                && Converging(actor, 4, arm))
+            {
+                Plugin.Logger.LogInfo($"[DESYNC]   ARMOUR drift '{who}': mine {actor.GetArmorDurability()} -> host {arm}");
+                actor.SetArmorDurability(arm); fixes++;
+            }
             if (f.Length >= 11 && int.TryParse(f[10], out int sup)
                 && Math.Abs(actor.GetSuppression() - sup) >= 1f
                 && Converging(actor, 0, sup))

@@ -414,6 +414,71 @@ internal static class SpawnScenarios
         else if (++_markTries >= 12) { _markStep = 3; Plugin.Logger.LogWarning("[DEBUG] scenario mark: FAIL, never allowed"); }
     }
 
+    // "vehmark" (#85), together with "mark": a CLIENT's tank is marked, and a missile team
+    // fires at it from above. Every PC logs the tank's effects, HP and who detects it.
+    private const string AtgmTeam = "enemy.rogue_army_atgm_weapon_team";
+    private static int _vmStep, _vmTries;
+    private static float _vmAt, _vmLook;
+    private static string _vmSeen;
+    private static void VehMark(TacticalManager tm, bool host)
+    {
+        float now = Time.realtimeSinceStartup;
+        if (now < _vmLook) return;
+        _vmLook = now + 0.1f;
+        Actor tank = null, team = null;
+        foreach (var x in DesyncDetector.AllActors(tm))
+        {
+            if (x == null || x.IsDying()) continue;
+            string n = DesyncDetector.TemplateNameOf(x);
+            if (n == Tank) tank = x; else if (n == AtgmTeam) team = x;
+        }
+        if (tank != null)
+        {
+            var fx = new List<string>();
+            var all = tank.GetSkills()?.GetAllSkills();
+            for (int i = 0; all != null && i < all.Count; i++)
+            {
+                string id = null;
+                try { id = all[i]?.GetID(); } catch { }
+                if (id != null && id.StartsWith("effect.", StringComparison.Ordinal)) fx.Add(id);
+            }
+            fx.Sort(StringComparer.Ordinal);
+            string det = "";
+            for (int k = 1; k < 10; k++) try { if (tank.IsDetectedByFaction(k)) det += k; } catch { }
+            string s = $"owner={Ownership.OwnerOf(tank)} HP {tank.GetHitpoints()} armour {tank.GetArmorDurability()} detected by [{det}] effects [{string.Join(" ", fx)}]";
+            if (s != _vmSeen) { _vmSeen = s; Plugin.Logger.LogInfo($"[VEHMARK] r{tm.GetRound()} f{tm.GetActiveFactionID()} tank {s}"); }
+        }
+        else if (_vmSeen != null) { _vmSeen = null; Plugin.Logger.LogInfo($"[VEHMARK] r{tm.GetRound()} the tank is gone"); }
+
+        if (!host || now < _vmAt || tm.GetRound() < 2 || Replication.SyncPauseActive) return;
+        _vmAt = now + 0.25f;
+        if (_vmStep == 0)
+        {
+            if (!PlayerPhase(tm)) return;
+            if (tank != null) { _vmStep = 1; return; }
+            var who = First(PlayerUnits(tm, local: false, vehicles: false));
+            var p = Pos(who);
+            var t = p == null ? null : FreeTileNear(p.Value.x, p.Value.y, 2, 5)?.GetTilePos();
+            if (t != null) DebugSync.Request($"spawn|{Tank}|{t.Value.x}|{t.Value.y}|Player");
+            _vmAt = now + 4f;
+            return;
+        }
+        if (tank == null || tm.IsPlayerTurn()) return;
+        if (_vmStep == 1)
+        {
+            DebugSync.EnsureSkillTemplatesLoaded();
+            if (SpawnNear(tank, AtgmTeam, 7, 12, "vehmark")) _vmStep = 2;
+            _vmAt = now + 2f;
+            return;
+        }
+        if (_vmStep != 2 || team == null || TacticalManager.IsSkillBusy() || TacticalManager.IsAnyActorMoving()) return;
+        var active = tm.GetActiveActor();
+        if (active == null || active.Pointer != team.Pointer) return;
+        bool ok = DebugSync.UseSkill(team, "atgm.indirect_fire", tank.GetLastTile(), "fires at a client's tank from above");
+        Plugin.Logger.LogInfo($"[VEHMARK] missile from above: {(ok ? "OK" : "refused")}");
+        if (ok || ++_vmTries >= 12) _vmStep = 3;
+    }
+
     internal static IEnumerable<Actor> PhotoSquads(TacticalManager tm) => PlayerUnits(tm, null, false);
 
     // "wrongbuilding" (#71): just before a joiner's board is restored, put the crews the
@@ -594,6 +659,7 @@ internal static class SpawnScenarios
 #if COOP_DEVTOOLS
         ReportPicked();
         if (DebugSync.Has("mark")) Mark(tm);   // in every phase: the enemy does the marking
+        if (DebugSync.Has("vehmark")) VehMark(tm, CoopNet.Mode == CoopMode.Host);
 #endif
         if (!PlayerPhase(tm)) return;
 #if COOP_DEVTOOLS

@@ -3389,7 +3389,7 @@ internal static class Replication
                     // escalated into a stop-the-world SYNC PAUSE. Health has its
                     // own authority (the shooter) and the snapshot backstops it,
                     // so drop the packet instead of stopping the game over it.
-                    if (m.T == "ehp" || m.T == "edie")
+                    if (m.T == "ehp" || m.T == "edie" || m.T == "earm")
                     {
                         Plugin.Logger.LogInfo($"[SYNC] Dropped a late {m.T} packet for ({m.AX},{m.AY}) -- target already gone here");
                         continue;
@@ -4034,6 +4034,19 @@ internal static class Replication
                     Plugin.Logger.LogInfo($"[SYNC] Applied element damage {m.Seed}: actor@({m.AX},{m.AY}) el{m.Prm} {cur} -> {nw}");
                 }
                 finally { ApplyingRemote = false; }
+                break;
+            }
+
+            case "earm":
+            {
+                // Armour wear of a hit the sender decided (SettleArmour).
+                var actor = ResolveOrderActor(m);
+                if (actor == null) break;   // gone here: nothing left to wear down
+                int cur = actor.GetArmorDurability();
+                actor.SetArmorDurability(System.Math.Max(0, cur - m.Seed));
+#if COOP_DEVTOOLS
+                Plugin.Logger.LogInfo($"[SYNC] Armour wear {m.Seed}: '{DesyncDetector.TemplateNameOf(actor)}' {cur} -> {actor.GetArmorDurability()}");
+#endif
                 break;
             }
 
@@ -5274,17 +5287,45 @@ internal static class ReplicationPatches
     // Replication.BeginHit. REGISTERED via ReplicationPatches.
     [HarmonyPatch(typeof(Actor), nameof(Actor.OnDamageReceived))]
     [HarmonyPrefix]
-    private static void EnterHit(Entity _attacker, Skill _skill, DamageInfo _damageInfo, ref long __state)
+    private static void EnterHit(Actor __instance, Entity _attacker, Skill _skill, DamageInfo _damageInfo, ref (long hit, int armour) __state)
     {
-        __state = Replication.BeginHit(_attacker);
+        int armour = -1;
+        try { if (CoopNet.Connected) armour = __instance.GetArmorDurability(); } catch { }
+        __state = (Replication.BeginHit(_attacker), armour);
         Replication.NoteHitDetail(_attacker, _skill, _damageInfo);
     }
 
     [HarmonyPatch(typeof(Actor), nameof(Actor.OnDamageReceived))]
     [HarmonyPostfix]
-    private static void LeaveHit(long __state)
+    private static void LeaveHit(Actor __instance, (long hit, int armour) __state)
     {
-        Replication.EndHit(__state);
+        try { SettleArmour(__instance, __state.armour); }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[SYNC] Armour wear failed: {e.Message}"); }
+        Replication.EndHit(__state.hit);
+    }
+
+    // ARMOUR WEAR BELONGS TO THE HIT, LIKE ITS HIT POINTS (#85).
+    //
+    // OnDamageReceived lowers Entity.m_ArmorDurability next to the elements' HP, and
+    // only the HP had a gate. A replayed shot that missed on its shooter's machine but
+    // hit here wore the armour here alone (kills-2027-01-01-153630: a tank at 815 on
+    // the host, 700 on the client), and the next hit's damage was worked out from it.
+    // Same gates as SuppressReplayDamage and BroadcastElementHp (law 7). Runs while the
+    // hit is still open: both gates read its state.
+    private static void SettleArmour(Actor victim, int before)
+    {
+        if (before < 0 || victim == null || !CoopNet.Connected) return;
+        int after = victim.GetArmorDurability();
+        if (after == before) return;
+        if (Replication.ShouldSwallowDamage(victim)) { victim.SetArmorDurability(before); return; }
+        if (Replication.ApplyingRemote && !Replication.HostDecidesHitInReplay
+            && !StructureSync.HostOwnsCollapseHit(victim)) return;
+        if (TacticalManager.Get() == null || after > before) return;
+        var p = victim.GetLastTile()?.GetTilePos();
+        if (p == null) return;
+        var msg = new CoopMsg { T = "earm", AX = p.Value.x, AY = p.Value.y, Seed = before - after };
+        Replication.StampIds(msg, victim, isOrder: false);
+        CoopNet.Send(msg);
     }
 
     // DEATH IS A SEPARATE PATH FROM DAMAGE, AND IT WAS NOT SUPPRESSED.

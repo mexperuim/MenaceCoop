@@ -999,7 +999,7 @@ internal static class GuestReload
     private static readonly HashSet<string> DropWhileCatchingUp = new()
     {
         "statesync", "hardsync", "hash", "hashok", "hashrows", "objprog", "aiadvance", "aidone",
-        "spause", "spdone", "esup", "estance", "efacing", "efx", "ehp", "edie", "skill", "move", "moveskill",
+        "spause", "spdone", "esup", "estance", "efacing", "efx", "ehp", "edie", "earm", "skill", "move", "moveskill",
         "skip", "done", "setfac", "sdie", "obj", "ociuse", "unload", "reinfs", "eseen", "roster",
         "ocitick", "ocisched", "ociupd", "aioci",   // the host's pending list is in the catch-up (#36)
     };

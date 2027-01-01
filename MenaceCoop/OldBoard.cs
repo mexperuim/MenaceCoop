@@ -49,7 +49,7 @@ internal static class OldBoard
     private static readonly HashSet<string> Acts = new()
     {
         "skill", "move", "moveskill", "land", "skip", "done", "ociexec", "ocitiles", "ociclick", "ociuse",
-        "ehp", "edie", "sdie", "sdiereq", "efx", "esup", "estance", "efacing", "ap", "flee", "mstate",
+        "ehp", "edie", "earm", "sdie", "sdiereq", "efx", "esup", "estance", "efacing", "ap", "flee", "mstate",
         "unload", "alock", "passreq", "eseen",
     };
 
