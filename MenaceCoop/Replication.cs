@@ -3186,6 +3186,51 @@ internal static class Replication
         _hostLeftFactions.Clear();
     }
 
+#if COOP_DEVTOOLS
+    private static bool _slowed;
+#endif
+    private static bool BoardHasUnits()
+    {
+        try
+        {
+            var factions = TacticalManager.Get()?.GetFactions();
+            if (factions == null) return false;
+            for (int f = 0; f < factions.Length; f++)
+            {
+                var actors = factions[f]?.GetActors();
+                if (actors != null && actors.Count > 0) return true;
+            }
+            return false;
+        }
+        catch { return true; }   // cannot tell: age the orders as before
+    }
+
+    // A MOVE OUT OF VIEW TAKES A TENTH OF A SECOND, and in that time the engine lists
+    // the unit neither as moving nor on its new tile. A snapshot built then went out
+    // after the move with the old tile in it, and put the unit back on the other PC.
+    private static readonly System.Collections.Generic.Dictionary<IntPtr, (float at, int x, int y)> _moveTo = new();
+    private const float MoveUnderWay = 0.5f;
+
+    internal static void NoteMoveStarted(Actor a, Tile dest)
+    {
+        if (a == null || dest == null) return;
+        try
+        {
+            var p = dest.GetTilePos();
+            _moveTo[a.Pointer] = (UnityEngine.Time.realtimeSinceStartup, p.x, p.y);
+        }
+        catch { }
+    }
+
+    // True while a move that has just begun has not put the unit on its new tile yet.
+    internal static bool MoveUnderWayFrom(Actor a, int x, int y)
+    {
+        if (!_moveTo.TryGetValue(a.Pointer, out var to)) return false;
+        if (UnityEngine.Time.realtimeSinceStartup - to.at <= MoveUnderWay) return to.x != x || to.y != y;
+        _moveTo.Remove(a.Pointer);
+        return false;
+    }
+
     internal static void RetryDeferred()
     {
         float now = UnityEngine.Time.realtimeSinceStartup;
@@ -3211,6 +3256,21 @@ internal static class Replication
         _boardGoneSince = -1f;
         if (_boardSince < 0f)
         {
+            // The board object is there seconds before its units are (the map is still
+            // loading). A slow load used up the 3 s below and threw the host's first
+            // orders away before the units they name existed.
+#if COOP_DEVTOOLS
+            bool units = BoardHasUnits();
+            if (!units && !_slowed && CoopNet.Mode == CoopMode.Guest && _deferred.Count > 0 && DebugSync.Has("slowload"))
+            {
+                _slowed = true;
+                _boardSince = DebugSync.Has("noloadfix") ? now : -1f;
+                Plugin.Logger.LogInfo($"[SYNC] dev: slow load with {_deferred.Count} early order(s) waiting and no units yet");
+                System.Threading.Thread.Sleep(3300);
+                return;
+            }
+#endif
+            if (!DebugSync.Has("noloadfix") && !BoardHasUnits()) return;
             _boardSince = now;
             if (_deferred.Count > 0)
                 Plugin.Logger.LogInfo($"[SYNC] Board ready; resolving {_deferred.Count} order(s) the partner sent before it existed");
@@ -4951,8 +5011,9 @@ internal static class ReplicationPatches
     [HarmonyPatch(typeof(Actor), nameof(Actor.MoveTo))]
     [HarmonyPostfix]
     [HarmonyPriority(Priority.First)]
-    private static void SendAcceptedMove(Actor __instance, bool __result, CoopMsg __state)
+    private static void SendAcceptedMove(Actor __instance, Tile _tile, bool __result, CoopMsg __state)
     {
+        if (__result) Replication.NoteMoveStarted(__instance, _tile);
         var held = _heldLand; _heldLand = null; _inMoveFor = IntPtr.Zero;
         if (__state == null || !__result) { if (held != null) CoopNet.Send(held); return; }
         MarkApFollowUp(__instance);
@@ -4987,6 +5048,7 @@ internal static class ReplicationPatches
         if (IsMoveContinuation(__instance, tx, ty, _action)) return; // per-tile continuation of one move
         string skillId = null;
         try { skillId = _skill?.TryCast<Skill>()?.GetID(); } catch { }
+        Replication.NoteMoveStarted(__instance, _tile);
         Replication.AcquireActionLock();
         int seed = Replication.NewSeed();
         Replication.Reseed(seed);

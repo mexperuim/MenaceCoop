@@ -204,7 +204,16 @@ function Start-RigGame([string]$rig, [string[]]$GameArgs = @()) {
     Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $GameDir '_Tools\Watch-YieldToMain.ps1')`"", '-RigPid', $p.Id, '-ConsoleLog', "`"$SteamConsole`"", '-StartOffset', $offset, '-Log', "`"$YieldLog`""
     # No watcher, no rig: the user's Play click would stay blocked.
     $until = (Get-Date).AddSeconds(30)
-    while (-not ((Test-Path -LiteralPath $YieldLog) -and (Select-String -LiteralPath $YieldLog -SimpleMatch "(pid $($p.Id)) runs" -Quiet))) {
+    # Read only after the file has grown: the watcher's Add-Content fails, and its line is lost,
+    # while the log is open for reading (2027-01-01: 8 of 300 lines survived a polling reader).
+    $seen = -1; $runs = $false
+    while (-not $runs) {
+        $len = if (Test-Path -LiteralPath $YieldLog) { (Get-Item -LiteralPath $YieldLog).Length } else { 0 }
+        if ($len -gt 0 -and $len -ne $seen) {
+            $seen = $len
+            $runs = [bool](Select-String -LiteralPath $YieldLog -SimpleMatch "(pid $($p.Id)) runs" -Quiet)
+            if ($runs) { break }
+        }
         if ((Get-Date) -gt $until) {
             Stop-OurRigs
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue

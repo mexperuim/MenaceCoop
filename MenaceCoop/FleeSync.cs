@@ -117,6 +117,40 @@ internal static class FleeSync
         if (m.MoveFlags > 0) ApplyFaction(a, m.MoveFlags - 1, s == MoraleState.Fleeing);
     }
 
+    // A RELAYED MORALE OF 0 DOES NOT BREAK THE SELECTED SQUAD (run kills-2027-01-01-073536).
+    // Actor.GetMoraleState never answers Fleeing for the ACTIVE squad of the player
+    // faction: at morale 0 it stops at Wavering. In a normal game no squad is active in
+    // the enemy turn, but here the owner's last selected squad stays active all through
+    // it. The host has no such selection, so its copy fled (faction 2) and waited for the
+    // owner to end a turn the owner did not know about, for three minutes.
+    //  - Enemy turn or partner's turn: drop the selection, as the engine does at a turn
+    //    change, and set the number again. The engine then makes the switch itself and the
+    //    state relay tells everyone.
+    //  - The owner is really acting with it: Wavering is the engine's rule, so the owner's
+    //    state goes out and the other copies come back.
+    internal static void FinishOwnPanic(Actor a)
+    {
+        try
+        {
+            if (!Ownership.Active || !Ownership.IsKnownPlayerUnit(a) || !Ownership.IsLocal(a) || a.IsDying()) return;
+            if (a.GetMorale() > 0f || a.m_LastMoraleState == MoraleState.Fleeing) return;
+            if (DebugSync.Has("nopanicfix")) return;
+            var tm = TacticalManager.Get();
+            bool selected = tm != null && tm.GetActiveActor()?.Pointer == a.Pointer;
+            bool acting = selected && TurnControl.Active && TurnControl.IsMyTurn;
+            int before = a.GetFactionID();
+            var was = a.m_LastMoraleState;
+            if (acting) SendState(a, a.GetMoraleState(), withFaction: true);
+            else
+            {
+                if (selected) tm.SetActiveActor(null, false);
+                a.SetMorale(0f);
+            }
+            Plugin.Logger.LogInfo($"[FLEE] '{DesyncDetector.TemplateNameOf(a)}' at morale 0 by a relayed hit, still {was} here (selected={selected}, acting={acting}): now {a.GetMoraleState()} (recorded {a.m_LastMoraleState}), faction {before} -> {a.GetFactionID()}");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[FLEE] finishing a relayed panic failed: {e.GetType().Name}: {e.Message}"); }
+    }
+
     // Fleeing goes through the engine's own SetFactionFleeing, which is what the
     // owner's engine ran and presumably what lets the unit find its way home.
     private static void ApplyFaction(Actor a, int fac, bool fleeing)

@@ -102,7 +102,11 @@ internal static class AutoCombatBridge
         "SyncPause"              => Replication.SyncPauseActive,
         "LocallyBlocked"         => Replication.LocallyBlocked(),
         "PartnerBattleConfirmed" => SessionSync.PartnerBattleConfirmed,
+#if COOP_DEVTOOLS
+        "HarnessMayAct"          => SessionSync.HarnessMayAct() && !SpawnScenarios.StrafeHolds,
+#else
         "HarnessMayAct"          => SessionSync.HarnessMayAct(),
+#endif
         "HostInPlayerPhase"      => DesyncDetector.HostIsInPlayerPhase,
         "DevAutoPlay"            => SelfTest.DevAutoPlay,
         "ResultScreenOpen"       => SessionSync.ResultScreenOpen,   // battle over (also when co-op pulled the guest out early)

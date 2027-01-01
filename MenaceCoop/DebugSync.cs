@@ -301,6 +301,28 @@ internal static class DebugSync
                     Plugin.Logger.LogInfo($"[DEBUG] grant skill '{a[3]}' to '{DesyncDetector.TemplateNameOf(actor)}' at ({a[1]},{a[2]}): {(ok ? "OK" : "refused")}");
                     break;
                 }
+#if COOP_DEVTOOLS
+                case "giveitem" when a.Length == 4 && tm != null:
+                {
+                    var actor = Replication.GetTileAt(int.Parse(a[1]), int.Parse(a[2]))?.GetActor();
+                    EnsureItemTemplatesLoaded();
+                    var it = FindByName<Menace.Items.ItemTemplate>(a[3]);
+                    var items = actor?.GetItems();
+                    if (items == null || it == null) { Plugin.Logger.LogWarning($"[DEBUG] giveitem: unit at ({a[1]},{a[2]})={actor != null} item '{a[3]}'={it != null}"); break; }
+                    try
+                    {
+                        var old = items.GetItemAtSlot(it.SlotType);
+                        if (old != null) items.Remove(old, Menace.Items.ItemEquipFlags.None);
+                        ok = items.Equip(it.CreateTemporaryItem(), 0, Menace.Items.ItemEquipFlags.None);
+                        items.UpdateVisualAlterations();
+                        var els = actor.GetElements();
+                        for (int i = 0; i < els.Count; i++) els[i].CreateAttachments(i, items, actor.GetTemplate());
+                    }
+                    catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] giveitem threw {e.GetType().Name}: {e.Message}"); }
+                    Plugin.Logger.LogInfo($"[DEBUG] give '{a[3]}' to '{DesyncDetector.TemplateNameOf(actor)}': {(ok ? "OK" : "refused")}");
+                    break;
+                }
+#endif
                 case "grantoci" when a.Length == 2:
                 {
                     var abilities = StrategyState.Get()?.ActiveOffmapAbilities;
@@ -595,6 +617,18 @@ internal static class DebugSync
     // target walks out of its 4-tile strike reach can never close in.
     private static readonly string[] DroneExtraCommand = { null, "active.at_wardog_command_move" };
 
+#if COOP_DEVTOOLS
+    private static bool _itemsLoaded;
+    private static void EnsureItemTemplatesLoaded()
+    {
+        if (_itemsLoaded) return;
+        _itemsLoaded = true;
+        foreach (var type in new[] { Il2CppInterop.Runtime.Il2CppType.Of<Menace.Items.ItemTemplate>(), Il2CppInterop.Runtime.Il2CppType.Of<Menace.Items.WeaponTemplate>() })
+            try { Resources.LoadAll(Menace.Tools.DataTemplateLoader.GetBaseFolder(type) ?? "", type); }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] item template load: {e.GetType().Name}"); }
+    }
+#endif
+
     internal static void EnsureSkillTemplatesLoaded()
     {
         if (_skillsLoaded) return;
@@ -879,7 +913,7 @@ internal static class DebugSync
     private static bool _reconDone, _wardogDone, _droneWasOurs, _deployAttempted;
 
     // True only when the engine accepted the use.
-    private static bool UseSkill(Actor a, string idPart, Tile target, string what)
+    internal static bool UseSkill(Actor a, string idPart, Tile target, string what)
     {
         var all = a?.GetSkills()?.GetAllSkills();
         if (all == null || target == null) return false;
@@ -1005,7 +1039,7 @@ internal static class DebugSync
     // GetActiveActor already read back the new unit; every success in r63-r66
     // was by a unit that was active BEFORE the call. So: switch, come back in
     // 0.3 s, and use only if it is still the active one (AutoCombat also switches).
-    private static bool MakeActiveFirst(TacticalManager tm, Actor a)
+    internal static bool MakeActiveFirst(TacticalManager tm, Actor a)
     {
         try
         {
@@ -1493,9 +1527,22 @@ internal static class DebugSync
     // must show "[FLEE] ... panicked -- runs from" and then "ended its turn through
     // the engine (morale recovery); now faction 1" in the same round.
     private static bool _gpanicDone;
+    // In two steps, as the real hits of kills-2027-01-01-073536 did: first to 6, which makes
+    // the squad Wavering on both PCs, then to 0. From high morale in one step the owner's
+    // state still changes (to Wavering) and is sent, which hides the missed panic.
+    private static Actor _gpanicVictim;
+    private static DateTime _gpanicFirst;
     private static void GuestPanicScenario(TacticalManager tm)
     {
         if (_gpanicDone) return;
+        if (_gpanicVictim != null)
+        {
+            if ((DateTime.UtcNow - _gpanicFirst).TotalMilliseconds < 200) return;
+            _gpanicDone = true;
+            try { GuestPanicHit(_gpanicVictim, 0); }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[DEBUG] scenario gpanic failed: {e.GetType().Name}"); }
+            return;
+        }
         int r;
         try { r = tm.GetRound(); } catch { return; }
         if (r < 3) return;
@@ -1505,23 +1552,28 @@ internal static class DebugSync
             try
             {
                 if (a == null || a.IsDying() || !Ownership.IsKnownPlayerUnit(a) || Ownership.IsLocal(a)) continue;
-                if (ContainerSync.IsContained(a) || a.GetMorale() <= 1f) continue;
-                string n = DesyncDetector.TemplateNameOf(a);
-                if (!n.StartsWith("player_squad.")) continue;
-                _gpanicDone = true;
-                float before = a.GetMorale();
-                bool prev = Replication.ApplyingRemote;
-                Replication.ApplyingRemote = true;
-                try { a.SetMorale(0f); } finally { Replication.ApplyingRemote = prev; }
-                var p = a.GetLastTile()?.GetTilePos();
-                var msg = new CoopMsg { T = "esup", AX = p?.x ?? -1, AY = p?.y ?? -1, Prm = (int)Math.Round(a.GetSuppression()), Seed = 0 };
-                Replication.StampIds(msg, a, isOrder: false);
-                CoopNet.Send(msg);
-                Plugin.Logger.LogInfo($"[DEBUG] scenario gpanic: broke seat {Ownership.OwnerOf(a)}'s '{n}' (round {r}) as an enemy hit would: morale {before:F0} -> 0, here state={a.GetMoraleState()} faction={a.GetFactionID()}");
+                if (ContainerSync.IsContained(a) || a.GetMorale() <= 6f) continue;
+                if (!DesyncDetector.TemplateNameOf(a).StartsWith("player_squad.")) continue;
+                GuestPanicHit(a, 6);
+                _gpanicFirst = DateTime.UtcNow;
+                _gpanicVictim = a;
                 return;
             }
             catch { }
         }
+    }
+
+    private static void GuestPanicHit(Actor a, int morale)
+    {
+        float before = a.GetMorale();
+        bool prev = Replication.ApplyingRemote;
+        Replication.ApplyingRemote = true;
+        try { a.SetMorale(morale); } finally { Replication.ApplyingRemote = prev; }
+        var p = a.GetLastTile()?.GetTilePos();
+        var msg = new CoopMsg { T = "esup", AX = p?.x ?? -1, AY = p?.y ?? -1, Prm = (int)Math.Round(a.GetSuppression()), Seed = morale };
+        Replication.StampIds(msg, a, isOrder: false);
+        CoopNet.Send(msg);
+        Plugin.Logger.LogInfo($"[DEBUG] scenario gpanic: hit seat {Ownership.OwnerOf(a)}'s '{DesyncDetector.TemplateNameOf(a)}' as an enemy would: morale {before:F0} -> {morale}, here state={a.GetMoraleState()} faction={a.GetFactionID()}");
     }
 
     // "pass" (BUGS #72): in rounds 2-5 every player, once per round, presses PASS

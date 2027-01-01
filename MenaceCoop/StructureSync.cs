@@ -34,7 +34,7 @@ internal static class StructureSync
         {
             var tm = TacticalManager.Get();
             if (tm == null || s == null) return;
-            if (_battle != tm.Pointer) { _battle = tm.Pointer; _lastAttacker.Clear(); _scored.Clear(); }
+            if (_battle != tm.Pointer) { _battle = tm.Pointer; _lastAttacker.Clear(); _scored.Clear(); _reported.Clear(); }
             _lastAttacker[s.Pointer] = attacker;
         }
         catch { }
@@ -104,10 +104,65 @@ internal static class StructureSync
         {
             var tm = TacticalManager.Get();
             if (tm == null || obj == null || target == null) return;
-            if (_battle != tm.Pointer) { _battle = tm.Pointer; _lastAttacker.Clear(); _scored.Clear(); }
+            if (_battle != tm.Pointer) { _battle = tm.Pointer; _lastAttacker.Clear(); _scored.Clear(); _reported.Clear(); }
             _scored.Add((obj.Pointer, target.Pointer));
         }
         catch { }
+    }
+
+    // A BUILDING THE PARTNER DESTROYED COUNTED FOR NOBODY HERE (run 3p-20261231-230053:
+    // host 1 building, both clients 0). The engine raises the death event from its damage
+    // path, not from a bare Die(), so the statistics and the "destroy less than N" goals
+    // never heard of it. The relay names the killer and the event is raised here, once.
+    private static readonly HashSet<IntPtr> _reported = new();
+    internal static void NoteReported(Entity target)
+    {
+        try
+        {
+            var tm = TacticalManager.Get();
+            if (tm == null || target?.TryCast<Structure>() == null) return;
+            if (_battle != tm.Pointer) { _battle = tm.Pointer; _lastAttacker.Clear(); _scored.Clear(); _reported.Clear(); }
+            _reported.Add(target.Pointer);
+        }
+        catch { }
+    }
+
+    private static Entity KillerOf(Structure s)
+    {
+        Entity k = null;
+        try { _lastAttacker.TryGetValue(s.Pointer, out k); } catch { }
+        if (k == null) { try { k = s.Killer; } catch { } }
+        return k;
+    }
+
+    internal static void StampKiller(CoopMsg m, Structure s)
+    {
+        try { var a = KillerOf(s)?.TryCast<Actor>(); if (a != null) Replication.StampIds(m, a, isOrder: false); } catch { }
+    }
+
+    // By identity only: the message's tile is the building's, and its crew must not be blamed.
+    private static Actor KillerFrom(CoopMsg m)
+    {
+        try
+        {
+            if (m.RId >= 0) return DesyncDetector.FindByRosterIndex(m.RId);
+            var tm = TacticalManager.Get();
+            return m.CId >= 0 && tm != null ? DesyncDetector.FindByCoopId(tm, m.CId) : null;
+        }
+        catch { return null; }
+    }
+
+    private static void ReportIfMissed(Structure s, Entity killer)
+    {
+        try
+        {
+            if (_reported.Contains(s.Pointer) || DebugSync.Has("nobuildingfix")) return;
+            // Never with no killer: that event has crashed the game (#98).
+            if (killer == null) { Plugin.Logger.LogInfo($"[STRUCT] '{Name(s)}' {Where(s)}: no known killer, its death is not counted here"); return; }
+            TacticalManager.Get().InvokeOnDeath(s, killer, killer.GetFactionID());
+            Plugin.Logger.LogInfo($"[STRUCT] '{Name(s)}' {Where(s)}: death counted here for '{DesyncDetector.TemplateNameOf(killer.TryCast<Actor>())}'");
+        }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[STRUCT] counting a relayed destruction failed: {e.GetType().Name}: {e.Message}"); }
     }
 
     private static List<(DestroyStructure obj, int before)> SnapshotObjectives(Structure s)
@@ -173,6 +228,7 @@ internal static class StructureSync
             ApplyingRelay = true;
             try { s.Die(false); }
             finally { Replication.ApplyingRemote = prev; ApplyingRelay = false; }
+            ReportIfMissed(s, KillerFrom(m));
             ScoreIfMissed(s, snap);
             Plugin.Logger.LogInfo($"[STRUCT] '{StructureSync.Name(s)}' at ({m.AX},{m.AY}) destroyed (partner's shot)");
         }
@@ -235,6 +291,7 @@ internal static class StructureSync
             ForceAuthority = true;                       // never bounce the request back (both sides could each think the other fired)
             try { s.Die(false); }                        // goes through the Die patch and relays "sdie"
             finally { ForceAuthority = false; }
+            ReportIfMissed(s, KillerOf(s));          // our shot, but our engine did not bring it down
             ScoreIfMissed(s, snap);
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[STRUCT] die request failed: {e.Message}"); }
@@ -265,6 +322,10 @@ internal static class StructureSyncPatches
         try { if (__state != int.MinValue && __instance.m_TargetsDestroyed != __state) StructureSync.NoteScored(__instance, _target); } catch { }
     }
 
+    [HarmonyPatch(typeof(TacticalManager), nameof(TacticalManager.InvokeOnDeath))]
+    [HarmonyPrefix]
+    private static void DeathReported(Entity _target) => StructureSync.NoteReported(_target);
+
     // Refuse a local destruction the partner owns; the relayed one will arrive.
     [HarmonyPatch(typeof(Structure), nameof(Structure.Die))]
     [HarmonyPrefix]
@@ -287,7 +348,9 @@ internal static class StructureSyncPatches
         if (__state == null) return;
         try
         {
-            CoopNet.Send(new CoopMsg { T = "sdie", AX = __state[0], AY = __state[1] });
+            var msg = new CoopMsg { T = "sdie", AX = __state[0], AY = __state[1] };
+            StructureSync.StampKiller(msg, __instance);
+            CoopNet.Send(msg);
             Plugin.Logger.LogInfo($"[STRUCT] '{StructureSync.Name(__instance)}' at ({__state[0]},{__state[1]}) destroyed here -- relayed");
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[STRUCT] relay failed: {e.Message}"); }

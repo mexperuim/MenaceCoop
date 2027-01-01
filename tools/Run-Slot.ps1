@@ -1,11 +1,13 @@
 <# M1 + M2 on the lowest graphics, also beside the user's game (_Tools\Beside-User.ps1, Watch-YieldToMain.ps1).
    -Mode loop : missions in a row from coop_start, each left after round 2 (#107)
    -Mode evac : the evac mission of coop_mid played until every squad is lost (#106, #105)
+   -Mode kills : an enemy beside every squad, left after round 3 while squads live: kills and mood on the result screen (#86)
+                  -Scenario gpanic,quietpanic,raze -Rounds 4 : another scenario on the same road
    -Mode loadout : both players change equipment at once, the host is paid and buys (#109, #108); ends before the battle (LoadoutLab.cs)
    -Release <zip> : the exact DLL out of a release zip, beside tools\RigGuard (the release has no save guard of its own).
                     The rigs get their own DLL back afterwards.
    Logs: _runs\<mode>-<stamp>\. Closes only MenaceM1/M2. Exit 2 = closed by the yield tool: start it again. #>
-param([ValidateSet("loop", "evac", "loadout")][string]$Mode = "loop", [int]$Missions = 3, [int]$Minutes = 10, [string]$Release = "")
+param([ValidateSet("loop", "evac", "kills", "loadout")][string]$Mode = "loop", [int]$Missions = 3, [int]$Minutes = 10, [string]$Release = "", [string]$Scenario = "perkfire", [int]$Rounds = 3)
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\RigPaths.ps1"
 . "$GameDir\_Tools\RigGraphics\RigGraphics.ps1"
@@ -18,7 +20,7 @@ function Get-Saves { $h = [ordered]@{}; Get-ChildItem "$env:USERPROFILE\AppData\
 if ((Get-Mine).Count) { throw "M1 or M2 already runs" }
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw "Steam is not running" }
 Remove-Item "$env:TEMP\coop_loadlab.txt" -ErrorAction SilentlyContinue
-$save = if ($Mode -ne "evac") { "coop_start" } else { "coop_mid" }
+$save = if ($Mode -notin "evac", "kills") { "coop_start" } else { "coop_mid" }
 Assert-CurrentSave "$repo\testsave\$save.save" $rigs[0]
 $relDll = ""; $relMd5 = ""
 if ($Release) {
@@ -49,7 +51,7 @@ try {
     $h = @("-coop_host", "-coop_name", "M1-host")
     if ($Mode -eq "loop") { $common += @("-coop_test", "none", "-coop_rounds", "2", "-coop_loop") }
     elseif ($Mode -eq "loadout") { $common += @("-coop_test", "none", "-coop_rounds", "3", "-coop_loadouts"); if ($Minutes -lt 16) { $Minutes = 16 } }
-    else { $common += @("-coop_test", "perkfire", "-coop_rounds", "12"); $h += @("-coop_prepfirst", "-coop_biome", "forest") }
+    else { $common += @("-coop_test", $Scenario, "-coop_rounds", $(if ($Mode -eq "kills") { "$Rounds" } else { "12" })); $h += @("-coop_prepfirst", "-coop_biome", "forest") }
     Start-RigGame $rigs[0] ($common + $h)
     if (-not (Wait-SaveGuard $rigs[0] $run)) { throw "host did not prove its save guard" }
     Start-RigGame $rigs[1] ($common + @("-coop_guest", "127.0.0.1", "-coop_name", "M2-guest"))
@@ -65,16 +67,19 @@ try {
         }
         if ($Mode -eq "loop" -and [regex]::Matches($g, 'Old battle removed').Count -ge $Missions) { $why = "$Missions battles left"; Start-Sleep 20; break }
         if ($Mode -eq "loadout" -and $t -match 'LOADLAB\].*host: DONE') { $why = "equipment test done"; Start-Sleep 5; break }
-        if ($Mode -eq "evac" -and $t -match 'screen -> MissionResult') { $why = "result screen"; Start-Sleep 15; break }
+        if ($Mode -in "evac", "kills" -and $t -match 'screen -> MissionResult') { $why = "result screen"; Start-Sleep 15; break }
         if ($t -match 'UIAUTO\] STOPPING') { $why = "autopilot stopped"; break }
     }
 } catch { $why = "ERROR: $($_.Exception.Message)"; $code = 1 }
 finally {
-    Get-Mine | Stop-Process -Force; Start-Sleep 3
+    # A stopped game can take half a minute to close on a busy PC, and its DLLs stay locked until then.
+    $mine = Get-Mine; $mine | Stop-Process -Force
+    foreach ($p in $mine) { try { if (-not $p.WaitForExit(180000)) { "pid $($p.Id) is still closing after 3 minutes" } } catch { "pid $($p.Id): $($_.Exception.Message)" } }
+    Start-Sleep 3
     foreach ($i in 0, 1) {
         $log = "$($rigs[$i])\MelonLoader\Latest.log"
         if (Test-Path $log) { Copy-Item $log "$out\m$($i+1).log"; "M$($i+1) graphics: '$(Test-RigGraphicsLog $log low)'" }
-        Install-RigGraphics $rigs[$i] off
+        try { Install-RigGraphics $rigs[$i] off } catch { "CLEANUP: $($_.Exception.Message)" }
         $own = "$out\own-$(Split-Path $rigs[$i] -Leaf).dll"
         if ($relDll -and (Test-Path $own)) {
             $ran = (Get-FileHash "$($rigs[$i])\Mods\MenaceCoop.dll" -Algorithm MD5).Hash

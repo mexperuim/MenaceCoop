@@ -1041,6 +1041,14 @@ internal static class DesyncDetector
             // teleported it back, the next one 180 ms later forward again). Its
             // landing ("land") carries the tile when the walk ends.
             if (!dead && x >= 0) { try { if (a.IsMoving()) { x = -1; y = -1; } } catch { } }
+            if (!dead && x >= 0 && Replication.MoveUnderWayFrom(a, x, y))
+            {
+                bool hold = !DebugSync.Has("nosnapfix");
+#if COOP_DEVTOOLS
+                Plugin.Logger.LogInfo($"[SNAP] '{TemplateNameOf(a)}' has just set off and still reads ({x},{y}): position {(hold ? "left out" : "SENT")}");
+#endif
+                if (hold) { x = -1; y = -1; }
+            }
             // x,y,ap,hp0.hp1.hp2,rosterIdx,coopId,tmplHash,factionId,dead
             sb.Append(x).Append(',').Append(y).Append(',').Append(a.GetActionPoints()).Append(',');
             // HP is serialised as "squaddieId:hp" pairs, not bare positions.
@@ -1638,7 +1646,11 @@ internal static class DesyncDetector
         // and not right after applying a partner order (its effects may still
         // be settling).
         if (CoopNet.Mode == CoopMode.Host && !GuestReload.HostActive
+#if COOP_DEVTOOLS
+            && now - _lastPeriodicAt > (DebugSync.Has("fastsnap") ? 0.05f : PeriodicEvery)   // dev: hit the moment a move starts
+#else
             && now - _lastPeriodicAt > PeriodicEvery
+#endif
             && Replication.BoardSettled()
             && Replication.HitsQuiet()
             && now - Replication.LastRemoteOrderAppliedAt > 2f)
