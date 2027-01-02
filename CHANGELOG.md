@@ -10,6 +10,45 @@ Newest first. Dates are development dates.
 
 ---
 
+## v5.6.6 - 2027-01-01 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Added
+- The mod remembers who plays which squad leader. Adding or removing a leader, or leaving the briefing and coming back, keeps everybody's squads; only a new leader gets a player (the one with the fewest squads), and the host can change it as before. The host's PC keeps the list, so it is still there next time you play together. Your save is not touched.
+
+### Fixed
+- With three or four players, a player could end a unit's turn while it was another player's turn. The turn then went to a player who could not act, with an hourglass, until somebody else ended a unit. END TURN now only works when it is your turn.
+- A joined player's vehicle that was disabled by an enemy hit could keep the turn for good: nobody could end it, and only hosting again helped.
+- A player could be left on the mission select when the host opened the briefing, if they clicked at that moment.
+- When a player joined or rejoined a running battle, cover that had appeared during the battle was missing on their PC ("MAPS DIFFER"). They now get the host's cover.
+- The health bar of an enemy shot by another player could show the old value until you pointed at the enemy.
+
+## v5.6.5 - 2027-01-01 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Fixed
+- Loading back into a saved battle while the host was alone could bring other enemies than the battle had. The same could happen to a player who joined a battle that the host had started alone.
+- An airdropped squad could have a different number of soldiers on each PC.
+- Damage and kills of a squad were only counted right on the PC of the player who controls it, so the mission result differed and the host saved wrong numbers.
+- A crew that got out of its truck could be put back inside on the other PC.
+- Armour worn down by a hit could differ between PCs.
+- A player who came back while the host was still loading the battle could get a wrong message that their last order did not count.
+
+## v5.6.4 - 2027-01-01 - MENACE v0.8.2
+
+Everyone in the session must update: players on different mod versions are refused.
+
+### Changed
+- Friendly fire by a joined player now counts. Until now, when a joined player hit one of the players' own squads, the damage was lost on every PC. Take care where you aim.
+
+### Fixed
+- The battle could stand still for up to 3 minutes when a player's own shot broke the morale of their own squad.
+- Turning a vehicle on the spot: clicking a tile, cancelling and clicking it again could turn the vehicle on the other PCs and take its action points there.
+- A squad that lost morale, recovered and lost the same amount again kept the higher morale on the other PC until the next resync.
+- Suppression could be off by 1 between PCs and cause a short resync.
+
 ## v5.6.3 - 2027-01-01 - MENACE v0.8.2
 
 Everyone in the session must update: players on different mod versions are refused.

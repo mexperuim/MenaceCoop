@@ -71,6 +71,23 @@ internal static class EffectSync
         try { return CoopNet.Mode == CoopMode.Host && !TacticalManager.Get().IsPlayerTurn(); } catch { return false; }
     }
 
+    // AN EFFECT MAY END A UNIT'S TURN (player report 2027-01-02). 'effect.disabled' on a
+    // vehicle makes the engine skip that vehicle from inside SkillContainer.Add. This PC
+    // decided the effect, so the skip is part of it and must run here as it does on the
+    // others, whoever owns the vehicle. It used to be refused as "a partner's unit is never
+    // skipped locally" (#79): done everywhere except on the host, which then waited for a
+    // vehicle its owner could no longer end.
+    private static int _ownEffectDepth;
+    internal static bool AddingOwnEffect => _ownEffectDepth > 0 && !PlayerReportTest.Old;
+    internal static bool EnterAdd(BaseSkill skill)
+    {
+        if (Applying || AddingInherent > 0 || !CoopNet.Connected || TacticalManager.Get() == null) return false;
+        if (!IsEffect(skill) || !OnlyWeCause()) return false;
+        _ownEffectDepth++;
+        return true;
+    }
+    internal static void LeaveAdd(bool entered) { if (entered && _ownEffectDepth > 0) _ownEffectDepth--; }
+
     internal static void OnAdded(SkillContainer c, BaseSkill skill)
     {
         if (Applying || AddingInherent > 0 || !CoopNet.Connected || TacticalManager.Get() == null) return;
@@ -143,7 +160,7 @@ internal static class EffectSync
 
     private static readonly Dictionary<string, SkillTemplate> _templates = new();
 
-    private static SkillTemplate FindTemplate(string name)
+    internal static SkillTemplate FindTemplate(string name)
     {
         if (_templates.TryGetValue(name, out var hit) && hit != null) return hit;
         for (int pass = 0; pass < 2; pass++)
@@ -174,6 +191,14 @@ internal static class EffectSyncPatches
     {
         if (__result) EffectSync.OnAdded(__instance, _skill);
     }
+
+    [HarmonyPatch(typeof(SkillContainer), nameof(SkillContainer.Add))]
+    [HarmonyPrefix]
+    private static void BeforeAdd(BaseSkill _skill, out bool __state) => __state = EffectSync.EnterAdd(_skill);
+
+    [HarmonyPatch(typeof(SkillContainer), nameof(SkillContainer.Add))]
+    [HarmonyFinalizer]
+    private static void EndAdd(bool __state) => EffectSync.LeaveAdd(__state);
 
     [HarmonyPatch(typeof(SkillContainer), nameof(SkillContainer.AddInherentSkills))]
     [HarmonyPrefix]

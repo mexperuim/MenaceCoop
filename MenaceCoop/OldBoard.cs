@@ -49,15 +49,15 @@ internal static class OldBoard
     private static readonly HashSet<string> Acts = new()
     {
         "skill", "move", "moveskill", "land", "skip", "done", "ociexec", "ocitiles", "ociclick", "ociuse",
-        "ehp", "edie", "sdie", "sdiereq", "efx", "esup", "estance", "efacing", "ap", "flee", "mstate",
+        "ehp", "edie", "earm", "sdie", "sdiereq", "efx", "esup", "estance", "efacing", "ap", "flee", "mstate",
         "unload", "alock", "passreq", "eseen",
     };
 
-    // Of those, what a player orders. The rest their PC sends by itself (sight, hit points):
+    // Of those, what a player orders. The rest their PC sends by itself (sight, hit points, the end of a move):
     // refused in silence, or everybody who returns is told about an order they never gave.
     private static readonly HashSet<string> Orders = new()
     {
-        "skill", "move", "moveskill", "land", "skip", "done", "ociexec", "ocitiles", "ociclick", "ociuse", "unload", "passreq",
+        "skill", "move", "moveskill", "skip", "done", "ociexec", "ocitiles", "ociclick", "ociuse", "unload", "passreq",
     };
 
     // Host, before a message is passed on or applied.
@@ -81,8 +81,14 @@ internal static class OldBoard
     internal static bool Here => _old && !NoGuard && CoopNet.Mode == CoopMode.Guest && CoopNet.Connected && TacticalManager.Get() != null;
 
     // A fresh battle, or caught up with the host's.
-    internal static void Fresh() => _old = false;
-    internal static void Failed() => _old = true;
+    internal static void Fresh() { _old = false; _linkLost = false; }
+    internal static void Failed() { _old = true; _linkLost = false; }
+
+    // Back in the session, and the reload has not begun: the host may be busy resuming a
+    // saved battle first. Its live orders are for a board this PC does not have; the
+    // catch-up brings their result.
+    private static bool _linkLost;
+    internal static bool AwaitingReload => _linkLost && Here;
 
     internal static void Tick()
     {
@@ -94,10 +100,11 @@ internal static class OldBoard
             return;
         }
         if (_behind.Count > 0) { _behind.Clear(); _sent.Clear(); _told.Clear(); }
-        if (!battle) _old = false;
+        if (!battle) { _old = false; _linkLost = false; }
         else if (!CoopNet.Connected && !_old)
         {
             _old = true;
+            _linkLost = true;
             if (CoopNet.Mode == CoopMode.Guest) Plugin.Logger.LogInfo("[RELOAD] The link is gone: this battle is no longer the host's");
         }
     }

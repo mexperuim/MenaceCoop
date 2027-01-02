@@ -62,6 +62,7 @@ internal static class TerrainCheck
         _pending = null;
         _checkedThisBattle = false;
         Mismatched = false;
+        _asked = null;
     }
 
     private static bool TryTile(Map map, int x, int z, out Tile tile)
@@ -159,9 +160,44 @@ internal static class TerrainCheck
         TryCompare();
     }
 
+#if COOP_DEVTOOLS
+    // "covermiss" (with "rejoin"): cover that appears in round 2 and is in no journal.
+    private static IntPtr _missFor;
+    private static void CoverMiss()
+    {
+        if (!DebugSync.LocalOn || !DebugSync.Has("covermiss") || CoopNet.Mode != CoopMode.Host || !CoopNet.Connected) return;
+        var tm = TacticalManager.Get();
+        if (tm == null || tm.Pointer == _missFor || tm.GetRound() != 2 || !tm.IsPlayerTurn()) return;
+        _missFor = tm.Pointer;
+        var map = tm.GetMap();
+        int n = 0;
+        for (int x = 8; x < 36 && n < 6; x += 4)
+            for (int z = 8; z < 36 && n < 6; z += 7)
+            {
+                if (!TryTile(map, x, z, out var t) || !t.IsEmpty() || t.GetCoverMask() != 0) continue;
+                t.SetInherentCover((CoverType)(1 + n % 3));
+                map.UpdateCoverAroundTile(t);
+                Plugin.Logger.LogInfo($"[DEBUG] covermiss: ({x},{z}) has cover {t.m_InherentCover} now, mask {t.GetCoverMask()}");
+                n++;
+            }
+    }
+#endif
+
     internal static void Tick()
     {
+#if COOP_DEVTOOLS
+        try { CoverMiss(); } catch (Exception e) { Plugin.Logger.LogWarning("[DEBUG] covermiss threw: " + e.Message); }
+#endif
         PublishPerBattle();
+        if (_asked != null && UnityEngine.Time.realtimeSinceStartup - _askedAt > 10f)
+        {
+            string host = _asked;
+            _asked = null;
+            Plugin.Logger.LogWarning("[TERRAIN] The host did not send its cover");
+            var tmNow = TacticalManager.Get();
+            string now = tmNow == null ? null : Build(tmNow);
+            if (now != null) Report(host, now);
+        }
         if (_pending == null || _checkedThisBattle) return;
         TryCompare();
     }
@@ -234,7 +270,115 @@ internal static class TerrainCheck
             BattleRoster.NotSameBattle(ba, bb);
             return;
         }
+        if (AskForCover(theirs, mine)) return;
         Report(theirs, mine);
+    }
+
+    // COVER MADE DURING THE BATTLE. Some of it (a hole a spiderling dug itself out of, what
+    // is left after heavy shells) is in no journal, so a player who joins a running battle
+    // has the ground as it was at the start (player logs 2027-01-02: 10 tiles, cover only).
+    // Cover is plain data on the tile: take the host's for exactly the tiles that differ.
+    // Asked for now, not read from the fingerprint: that is some seconds old and only says
+    // THAT there is cover, not how much.
+    private static string _asked;
+    private static float _askedAt;
+
+    private static bool AskForCover(string hostText, string mineText)
+    {
+        if (!TryDecode(hostText, out int hw, out int hh, out var hb) || !TryDecode(mineText, out int w, out int h, out var mb)) return false;
+        if (hw != w || hh != h) return false;
+        int total = 0;
+        var tiles = new List<string>();
+        for (int x = 0; x < w; x++)
+            for (int z = 0; z < h; z++)
+            {
+                int i = (x * h + z) * Stride;
+                if (hb[i] == mb[i] && hb[i + 1] == mb[i + 1] && hb[i + 2] == mb[i + 2]) continue;
+                total++;
+                if (hb[i + 1] != mb[i + 1]) tiles.Add(x + "," + z);
+            }
+        if (tiles.Count == 0 || total * 50 >= w * h) return false;   // nothing to take, or another map
+        _asked = hostText;
+        _askedAt = UnityEngine.Time.realtimeSinceStartup;
+        Plugin.Logger.LogInfo($"[TERRAIN] {total} tile(s) differ, {tiles.Count} in cover -- asked the host for its cover at {string.Join(" ", tiles)}");
+        CoopNet.Send(new CoopMsg { T = "tcovreq", Data = string.Join(";", tiles) });
+        return true;
+    }
+
+    // Host: x,z,own cover,half-cover sides,cover per direction -- one entry a tile.
+    internal static void HostSendCover(int seat, string tiles)
+    {
+        if (CoopNet.Mode != CoopMode.Host || string.IsNullOrEmpty(tiles)) return;
+        var map = TacticalManager.Get()?.GetMap();
+        if (map == null) return;
+        var sb = new System.Text.StringBuilder();
+        foreach (var part in tiles.Split(';'))
+        {
+            var p = part.Split(',');
+            if (p.Length != 2 || !int.TryParse(p[0], out int x) || !int.TryParse(p[1], out int z) || !TryTile(map, x, z, out var t)) continue;
+            try
+            {
+                string half = "", cover = "";
+                var hc = t.m_HasHalfCover;
+                for (int i = 0; hc != null && i < hc.Length; i++) half += hc[i] ? '1' : '0';
+                var c = t.Cover;
+                for (int i = 0; c != null && i < c.Length; i++) cover += (char)('0' + (int)c[i]);
+                if (sb.Length > 0) sb.Append(';');
+                sb.Append(x).Append(',').Append(z).Append(',').Append((int)t.m_InherentCover).Append(',').Append(half).Append(',').Append(cover);
+            }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[TERRAIN] Could not read the cover at ({x},{z}): {e.Message}"); }
+        }
+        CoopNet.SendTo(new CoopMsg { T = "tcov", Data = sb.ToString() }, seat);
+        Plugin.Logger.LogInfo($"[TERRAIN] Sent player {seat + 1} the cover of {tiles.Split(';').Length} tile(s)");
+    }
+
+    internal static void TakeCover(string data)
+    {
+        if (CoopNet.Mode != CoopMode.Guest || _asked == null) return;
+        string hostText = _asked;
+        _asked = null;
+        var tm = TacticalManager.Get();
+        var map = tm?.GetMap();
+        if (map == null) return;
+        int done = 0;
+        foreach (var part in (data ?? "").Split(';'))
+        {
+            var p = part.Split(',');
+            if (p.Length != 5 || !int.TryParse(p[0], out int x) || !int.TryParse(p[1], out int z) || !int.TryParse(p[2], out int own) || !TryTile(map, x, z, out var t)) continue;
+            try
+            {
+                int before = t.GetCoverMask();
+                t.m_InherentCover = (CoverType)own;
+                var hc = t.m_HasHalfCover;
+                for (int i = 0; hc != null && i < hc.Length && i < p[3].Length; i++) hc[i] = p[3][i] == '1';
+                var c = t.Cover;
+                for (int i = 0; c != null && i < c.Length && i < p[4].Length; i++) c[i] = (CoverType)(p[4][i] - '0');
+                Plugin.Logger.LogInfo($"[TERRAIN]   ({x},{z}): cover {before} -> {t.GetCoverMask()} (own {own})");
+                done++;
+            }
+            catch (Exception e) { Plugin.Logger.LogWarning($"[TERRAIN] Could not set the cover at ({x},{z}): {e.Message}"); }
+        }
+        string mine = Build(tm);
+        if (mine == hostText)
+        {
+            Mismatched = false;
+            Plugin.Logger.LogInfo($"[TERRAIN] Took the host's cover on {done} tile(s): the maps MATCH now");
+        }
+        else if (mine != null && OnlyCoverDiffers(hostText, mine))
+        {
+            // The host's list is some seconds old by now: a vehicle that moved since gives
+            // cover elsewhere. Its answer just now is the newer word.
+            Mismatched = false;
+            Plugin.Logger.LogInfo($"[TERRAIN] Took the host's cover on {done} tile(s)");
+        }
+        else if (mine != null) Report(hostText, mine);
+    }
+
+    private static bool OnlyCoverDiffers(string a, string b)
+    {
+        if (!TryDecode(a, out int w, out int h, out var x) || !TryDecode(b, out int w2, out int h2, out var y) || w != w2 || h != h2) return false;
+        for (int i = 0; i < w * h * Stride; i++) if (i % Stride != 1 && x[i] != y[i]) return false;
+        return true;
     }
 
     private static void Report(string hostText, string mineText)
@@ -304,7 +448,7 @@ internal static class TerrainCheck
 
     private static void Announce(bool small = false)
     {
-        Plugin.Logger.LogError("[TERRAIN] Abandon this mission and relaunch it.");
+        Plugin.Logger.LogError(small ? "[TERRAIN] Only a few tiles: the battle can go on, but cover may differ there." : "[TERRAIN] Abandon this mission and relaunch it.");
         Plugin.Logger.LogError("[TERRAIN] ===============================================");
         CoopNet.Status = "MAPS DIFFER between the two machines";
         if (small) CoopRunner.ShowVersionWarning("A FEW TILES OF THE MAP DIFFER between the two players -- cover there can disagree.");

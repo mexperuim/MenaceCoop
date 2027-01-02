@@ -1094,7 +1094,10 @@ internal static class DesyncDetector
             try { dir = (int)a.GetDirection(); } catch { }
             sb.Append(',').Append(done).Append(',').Append(sup).Append(',').Append(mor)
               .Append(',').Append(stance).Append(',').Append(dir)
-              .Append(',').Append(ContainerRef(a)).Append(';');
+              .Append(',').Append(ContainerRef(a));
+            int arm = -1;
+            try { arm = a.GetArmorDurability(); } catch { }
+            sb.Append(',').Append(arm).Append(';');
         }
         if (noId > 0)
             Plugin.Logger.LogWarning($"[DESYNC] Snapshot: {noId} unit(s) have NO stable id -- these can only be matched by type+position on restore");
@@ -1205,6 +1208,24 @@ internal static class DesyncDetector
     // only when the board is idle and no order of ours is still in flight.
     private static string _pendingSnapshot;
     private static float _pendingSnapshotAt;
+#if COOP_DEVTOOLS
+    // Scenario "ejectsnap" (#124): a snapshot from just before a crew leaves its truck is
+    // waiting when it does. The first crew goes the old way, the later ones the new.
+    internal static bool DevOldEject;
+    private static int _devEjects;
+    private static string _devSnap;
+    // Other move messages must not decide the test: only the exit itself may.
+    internal static bool DevSnapWaiting => _devSnap != null && ReferenceEquals(_devSnap, _pendingSnapshot);
+    internal static void DevStaleSnapshot()
+    {
+        if (CoopNet.Mode != CoopMode.Guest || !Replication.ApplyingRemote || !DebugSync.Has("ejectsnap")) return;
+        DevOldEject = _devEjects++ == 0;
+        _pendingSnapshot = _devSnap = BuildSnapshot(TacticalManager.Get());
+        _pendingSnapshotAt = UnityEngine.Time.realtimeSinceStartup - 0.001f;
+        Replication.LastRemoteMoveAt = _pendingSnapshotAt - 1f;
+        Plugin.Logger.LogInfo($"[EJECTSNAP] exit {_devEjects}: snapshot from before it is waiting, {(DevOldEject ? "OLD" : "NEW")} way");
+    }
+#endif
     private static float _lastPeriodicAt;
     private const float PeriodicEvery = 5f;   // host: continuous mid-turn healing
 
@@ -1737,6 +1758,9 @@ internal static class DesyncDetector
             // A move that arrived after the snapshot is newer than it.
             else if (_pendingSnapshotAt < Replication.LastRemoteMoveAt)
             {
+#if COOP_DEVTOOLS
+                if (DebugSync.Has("ejectsnap")) Plugin.Logger.LogInfo($"[EJECTSNAP] {(DevSnapWaiting ? "THE TEST'S" : "another")} waiting snapshot was dropped: older than a partner's move");
+#endif
                 _pendingSnapshot = null;               // stale -- predates a partner's move
             }
             // AND FOR A PARTNER'S HIT (#91): a snapshot built before the hit gave the
@@ -1754,6 +1778,9 @@ internal static class DesyncDetector
                 var snap = _pendingSnapshot;
                 _pendingSnapshot = null;
                 _deferredSnapshotAt = _pendingSnapshotAt;
+#if COOP_DEVTOOLS
+                if (ReferenceEquals(snap, _devSnap)) Plugin.Logger.LogInfo("[EJECTSNAP] THE TEST'S snapshot is being applied");
+#endif
                 try { ApplySnapshot(snap); }
                 finally { _deferredSnapshotAt = -1f; }
             }
@@ -2402,7 +2429,7 @@ internal static class DesyncDetector
     // Per (actor, field) count of consecutive attempts at the SAME target value.
     // Reset whenever the target changes -- that is new information, not a retry.
     private static readonly System.Collections.Generic.Dictionary<(System.IntPtr, int), (int want, int tries)> _stateTries = new();
-    private static readonly string[] _stateNames = { "suppression", "morale", "stance", "facing" };
+    private static readonly string[] _stateNames = { "suppression", "morale", "stance", "facing", "armour" };
 
     internal static void ResetStateRetries() => _stateTries.Clear();
 
@@ -2546,6 +2573,14 @@ internal static class DesyncDetector
             if (!hard) LogCombatObserved(actor, f, who);
             bool writeState = hard || Plugin.CorrectCombatState == null || Plugin.CorrectCombatState.Value;
             if (!writeState) return fixes;
+            // Armour that an effect wore down on one machine only; a hit's wear is relayed ("earm").
+            if (f.Length >= 16 && int.TryParse(f[15], out int arm) && arm >= 0
+                && actor.GetArmorDurability() != arm
+                && Converging(actor, 4, arm))
+            {
+                Plugin.Logger.LogInfo($"[DESYNC]   ARMOUR drift '{who}': mine {actor.GetArmorDurability()} -> host {arm}");
+                actor.SetArmorDurability(arm); fixes++;
+            }
             if (f.Length >= 11 && int.TryParse(f[10], out int sup)
                 && Math.Abs(actor.GetSuppression() - sup) >= 1f
                 && Converging(actor, 0, sup))
@@ -2789,6 +2824,7 @@ internal static class DesyncDetector
             int after = actor.GetHitpoints();
             if (after != before)
             {
+                Replication.RedrawHealthBar(actor);
                 if (name != null)
                     Plugin.Logger.LogInfo($"[DESYNC]   UNIT HP total stale '{name}' at ({x},{y}): {before} -> {after} (elements already agreed)");
                 fixes++;

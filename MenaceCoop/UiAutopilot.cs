@@ -559,6 +559,7 @@ internal static class UiAutopilot
                 if (prep != null && !LaunchEnabled(prep) && AssignSquads(prep)) return;
 #if COOP_DEVTOOLS
                 if (prep != null && LoadoutLab.Hold()) return;
+                if (prep != null && SquadMemoryTest.Hold(prep)) return;
 #endif
 #if COOP_DEVTOOLS
                 if (RigPhoto.PrepHold()) return;

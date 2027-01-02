@@ -113,6 +113,7 @@ internal static class LootSyncPatches
     private static void BeforeResultScreen()
     {
         LootSync.ApplyBeforeResultScreen();
+        UnitStats.BeforeResultScreen();
 #if COOP_DEVTOOLS
         try { LogResult(); } catch (Exception e) { Plugin.Logger.LogWarning($"[RESULT] {e.Message}"); }
 #endif

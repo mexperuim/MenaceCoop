@@ -50,7 +50,9 @@ internal static class SuppressionSync
         if (actor == null) return;   // dead or gone here: nothing to pin
         float before, moraleBefore;
         try { before = actor.GetSuppression(); moraleBefore = actor.GetMorale(); } catch { return; }
-        bool supDiff = Math.Abs(before - m.Prm) >= 1f;
+        // Compare the rounded value, the one that is sent: with "less than 1 apart" the host kept
+        // 41.4 when 42 came in, and its next snapshot said 41 (kills-2027-01-01-133457 13:40:34).
+        bool supDiff = (int)Math.Round(before) != m.Prm;
         bool morDiff = m.Seed >= 0 && Math.Abs(moraleBefore - m.Seed) >= 1f;
         // Host's morale state rides along (see Send): apply number + state together.
         if (m.MoveFlags > 0 && m.Seed >= 0 && FleeSync.StateRelayEnabled)
@@ -199,9 +201,31 @@ internal static class SuppressionSyncPatches
         catch { }
     }
 
+    // A CHANGE THAT IS NOT SENT MAKES THE LAST SENT VALUE OLD. Every PC works out a player
+    // unit's turn-end recovery itself, so it is not relayed. The dedupe below then still held
+    // the value from before the recovery, and the next loss down to that same value counted as
+    // "already sent" (kills-2027-01-01-141525 14:22:23: 76, back to 80, 76 again; partner on 80).
+    private static void ForgetIfChanged(Actor a)
+    {
+        try
+        {
+            if (a == null || !_lastSent.TryGetValue(a.Pointer, out long sent) || sent == RelayKey(a)) return;
+            _lastSent.Remove(a.Pointer);
+#if COOP_DEVTOOLS
+            _devForgot[a.Pointer] = sent;
+#endif
+        }
+        catch { }
+    }
+#if COOP_DEVTOOLS
+    private static readonly System.Collections.Generic.Dictionary<IntPtr, long> _devForgot = new();
+    internal static bool DevAsOwnHit;   // scenario "twicemorale"
+#endif
+
     private static void RelayHostAi(Actor a)
     {
-        if (!CoopNet.Connected || Replication.ApplyingRemote) return;
+        if (!CoopNet.Connected) return;
+        if (Replication.ApplyingRemote) { ForgetIfChanged(a); return; }
         try
         {
             if (TacticalManager.Get() == null || a == null) return;
@@ -212,15 +236,27 @@ internal static class SuppressionSyncPatches
             // took the morale loss, the host replayed the hit with none and relayed
             // its untouched 65 back over it. So: inside a hit, its decider relays
             // (any unit); outside one, the host relays AI units (decay, turn start).
-            if (Replication.InOwnHit) { }
-            else if (Replication.InPartnersHit) return;
-            else if (Ownership.Active && Ownership.IsKnownPlayerUnit(a)) return;
+            bool ownHit = Replication.InOwnHit;
+#if COOP_DEVTOOLS
+            ownHit |= DevAsOwnHit;
+#endif
+            if (ownHit) { }
+            else if (Replication.InPartnersHit) { ForgetIfChanged(a); return; }
+            else if (Ownership.Active && Ownership.IsKnownPlayerUnit(a)) { ForgetIfChanged(a); return; }
             else if (CoopNet.Mode != CoopMode.Host) return;
             int sup = (int)Math.Round(a.GetSuppression()), mor = (int)Math.Round(a.GetMorale());
             long key = ((long)sup << 32) | (uint)mor;
             if (_lastSent.TryGetValue(a.Pointer, out long prev) && prev == key) return;
             _lastSent[a.Pointer] = key;
+#if COOP_DEVTOOLS
+            if (_devForgot.Remove(a.Pointer, out long old) && old == key)
+                Plugin.Logger.LogInfo($"[SUPPRESS] '{DesyncDetector.TemplateNameOf(a)}' back on suppression {sup} morale {mor} after a change that was not sent: sent again");
+#endif
             Send(a, mor);
+            // This player's own squad broken by its own hit (#126, kills-2027-01-01-123135): as the
+            // selected squad it only wavers here, but the number 0 makes every other copy flee.
+            // They then waited for a turn end that never came. The state must follow the number.
+            if (Replication.InOwnHit) FleeSync.FinishOwnPanic(a);
         }
         catch { }
     }

@@ -318,7 +318,7 @@ internal static class OffmapStrikePatches
             string name = a != null ? DesyncDetector.TemplateNameOf(a) : (_entity?.ToString() ?? "?");
             int fac = -1;
             try { fac = a?.GetFactionID() ?? -1; } catch { }
-            Plugin.Logger.LogInfo($"[SPAWNED] {name} at ({p?.x},{p?.y}) fac={fac} actor={(a != null)} replaying={OffmapStrikeSync.Replaying} remote={Replication.ApplyingRemote}");
+            Plugin.Logger.LogInfo($"[SPAWNED] {name} at ({p?.x},{p?.y}) fac={fac} actor={(a != null)} replaying={OffmapStrikeSync.Replaying} remote={Replication.ApplyingRemote} men={_entity?.GetElements()?.Count ?? -1}");
         }
         catch { }
     }

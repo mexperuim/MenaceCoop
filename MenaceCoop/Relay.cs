@@ -22,6 +22,7 @@ internal static class Relay
         "reqsync", "reqhard", "hash", "hashrows", "hashok", "spdone",   // desync checks are host <-> each client
         "ready", "prepready", "synced", "trust",    // per-client readiness
         "syncfail", "entryfail",                    // per-client failure reports
+        "tcovreq",                                  // a joiner asks for the cover of some tiles
         "roster", "terrain",                        // per-client manifest checks against the host's
         "dbgreq", "sdiereq", "ireq", "dposreq",                // asks the host to do something
         "fmeta", "fchunk", "fdone",                 // file transfers are point to point
@@ -46,8 +47,9 @@ internal static class Relay
         "ctrl", "hphase", "hoststay", "aiadvance", "aidone", "seed",    // whose turn it is
         "statesync", "hardsync", "hash", "spause",                      // the board
         "reload", "reloadstop", "catchup", "rjhold", "rjdone",
-        "obj", "objprog", "reinfs", "setfac", "mend", "mloot", "dbg",
+        "obj", "objprog", "reinfs", "setfac", "mend", "mloot", "mstat", "dbg",
         "aioci", "ocitick", "ocisched", "ociupd",
+        "tcov",                                                         // cover of the tiles a joiner asked for
         "hcrm", "featrm",                                               // cover that is gone
         "bleed",                                                        // a downed squad's rounds
         "adie", "leave",                                                // journal only, never sent alone

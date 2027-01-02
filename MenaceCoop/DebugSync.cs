@@ -65,7 +65,7 @@ internal static class DebugSync
         Plugin.Logger.LogInfo($"[DEBUG] {_templates.Count} spawnable template(s) loaded");
     }
 
-    private static T FindByName<T>(string name) where T : UnityEngine.Object
+    internal static T FindByName<T>(string name) where T : UnityEngine.Object
     {
         try
         {
@@ -246,6 +246,9 @@ internal static class DebugSync
                     var tile = Replication.GetTileAt(int.Parse(a[2]), int.Parse(a[3]));
                     if (tmpl == null || tile == null) { Plugin.Logger.LogWarning($"[DEBUG] spawn: template '{a[1]}' or tile missing here"); break; }
                     var fac = a.Length == 5 && Enum.TryParse(a[4], out FactionType forced) ? forced : FactionFor(tm, a[1]);
+                    // The engine rolls the squad's size: without one seed the PCs got 7 and 8 men, so other
+                    // full HP and another morale maximum (kills-2027-01-01-143418 14:36:53: 50 and 44).
+                    Replication.Reseed(7919 * int.Parse(a[2]) + int.Parse(a[3]) + 1);
                     ok = tm.TrySpawnUnit(fac, tmpl, tile, out Actor spawned) && spawned != null;
                     Plugin.Logger.LogInfo($"[DEBUG] spawn '{a[1]}' as {fac} at ({a[2]},{a[3]}): {(ok ? "OK" : "REFUSED by engine")}");
                     break;
@@ -428,10 +431,48 @@ internal static class DebugSync
     }
 #endif
 
+#if COOP_DEVTOOLS
+    // "rehost": in round 3 the HOST stops hosting in the middle of the battle and hosts again
+    // 12 s later; the clients come back into the running battle.
+    private static int _rehostStep;
+    private static float _rehostAt, _guestLostAt;
+    private static bool _guestWasIn;
+    private static void Rehost(TacticalManager tm)
+    {
+        if (tm == null) return;
+        float now = Time.realtimeSinceStartup;
+        if (Plugin.Mode == CoopMode.Guest)
+        {
+            if (CoopNet.Connected) { _guestWasIn = true; _guestLostAt = 0f; return; }
+            if (!_guestWasIn || CoopNet.Mode != CoopMode.Off) return;
+            if (_guestLostAt <= 0f) { _guestLostAt = now; return; }
+            if (now - _guestLostAt < 15f + 3f * Peers.LocalSeat) return;
+            _guestLostAt = 0f;
+            Plugin.Logger.LogWarning("[DEBUG] scenario rehost: guest joins again");
+            CoopNet.Start(CoopMode.Guest, Plugin.HostAddress.Value, Plugin.Port.Value);
+            return;
+        }
+        if (_rehostStep == 0)
+        {
+            if (CoopNet.Mode != CoopMode.Host || !CoopNet.Connected || Replication.SyncPauseActive || tm.GetRound() < 3 || !TurnControl.IsMyTurn) return;
+            _rehostStep = 1;
+            _rehostAt = now + 12f;
+            Plugin.Logger.LogWarning("[DEBUG] scenario rehost: the host STOPS hosting in the battle");
+            CoopNet.Stop();
+        }
+        else if (_rehostStep == 1 && now >= _rehostAt)
+        {
+            _rehostStep = 2;
+            Plugin.Logger.LogWarning("[DEBUG] scenario rehost: the host hosts again");
+            CoopNet.Start(CoopMode.Host, Plugin.HostAddress.Value, Plugin.Port.Value);
+        }
+    }
+#endif
+
     private static void GuestRejoin(TacticalManager tm)
     {
         if (tm == null) return;
-        int[] rounds = Has("rejoinmany") ? new[] { 3, 5, 7 } : new[] { Has("rejoinlate") ? 8 : 3 };
+        int[] rounds = Has("rejoinmany") ? new[] { 3, 5, 7 } : new[] { Has("rejoinlate") ? 8 : Has("battlesave") ? 4 : 3 };   // battlesave: the host resumes as round 4 begins
         if (_rejoinStep >= 2)
         {
             if (_rejoinCount >= rounds.Length) return;
@@ -444,6 +485,18 @@ internal static class DebugSync
             if (GuestReload.GuestCatchingUp) return;   // never drop mid catch-up
             // "rejoinlate": round 8, after units have died (#66 death replay).
             try { if (tm.GetRound() < rounds[_rejoinCount]) return; } catch { return; }
+            // "battlesave,rejoin": drop 4 s into the host's resume and be back 5 s later, while it
+            // still rebuilds its board (it takes about 18 s). The host resumes as soon as it has
+            // the turn, and never while alone.
+            if (Has("battlesave"))
+            {
+                if (_rejoinAt <= 0f)
+                {
+                    if (TurnControl.Holder != 0) return;
+                    _rejoinAt = now + 4f;
+                }
+                if (now < _rejoinAt) return;
+            }
             // "rejoin,midturn" (#115): in the middle of our own turn, a squad has moved but is not done.
             if (Has("midturn"))
             {
@@ -459,7 +512,7 @@ internal static class DebugSync
             // back 4 s after the last, i.e. while the first is still mid catch-up
             // (~25 s), so the host's rejoin QUEUE is exercised (user 2026-10-04).
             int last = System.Math.Max(1, (Plugin.SelfTestPlayers?.Value ?? 2) - 1);
-            float delay = 10f + (Peers.LocalSeat == last ? 0f : 4f);
+            float delay = (Has("battlesave") ? 5f : 10f) + (Peers.LocalSeat == last ? 0f : 4f);
             _rejoinAt = now + delay;
 #if COOP_DEVTOOLS
             // "rejoin,linkcut": the link is lost, nobody pressed Disconnect; long enough for the
@@ -1679,6 +1732,7 @@ internal static class DebugSync
         if (LocalOn && Has("destroyobj") && tm != null && CoopNet.Connected) SpawnScenarios.DestroyObjectives(tm);
 #if COOP_DEVTOOLS
         if (LocalOn && Has("crush") && tm != null) SpawnScenarios.CrushFeatures(tm);
+        PlayerReportTest.Tick(tm);
 #endif
         if (LocalOn && tm != null) SpawnScenarios.Tick(tm);
         if (LocalOn && Has("defect") && tm != null && CoopNet.Connected && CoopNet.Mode != CoopMode.Host) DefectScenario(tm);
@@ -1713,6 +1767,7 @@ internal static class DebugSync
             GuestRejoin(tm);
 #if COOP_DEVTOOLS
             OldBoard.DevTick(tm);
+            if (LocalOn && Has("rehost")) Rehost(tm);
 #endif
         if (LocalOn && Has("oci") && tm != null && CoopNet.Connected) OciScenario(tm);
         if (LocalOn && Has("wreck") && tm != null && CoopNet.Connected) WreckScenario(tm);
@@ -1870,8 +1925,10 @@ internal static class DebugSync
         if (Has("reload"))
         {
             try { if (tm.GetRound() < 3) return; } catch { return; }
+            // With "ocimix" it waits for a ship ability that is still on its way.
+            if (Has("ocimix") && DelayedOffmapSync.BuildPending() == null) return;
             _hostStep = 1;
-            Plugin.Logger.LogInfo("[DEBUG] scenario reload: reloading the guest into the battle");
+            Plugin.Logger.LogInfo($"[DEBUG] scenario reload: reloading the guest into the battle | {DelayedOffmapSync.Describe()}");
             GuestReload.Start("harness scenario");
             return;
         }

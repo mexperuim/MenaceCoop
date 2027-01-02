@@ -869,6 +869,9 @@ internal static class ContainerPatches
     private static void ProbeEjectBefore(Actor _user, ref Tile _targetTile)
     {
         if (!CoopNet.Connected) return;
+#if COOP_DEVTOOLS
+        DesyncDetector.DevStaleSnapshot();
+#endif
 
         // EJECT WHERE THE ENGINE WILL, THEN MOVE IT WHERE THE PARTNER DID.
         //
@@ -1066,6 +1069,13 @@ internal static class ContainerPatches
     private static void ProbeEjectAfter(Actor _user, Tile _targetTile)
     {
         if (!CoopNet.Connected) return;
+        // Getting out is a move, though it travels as a skill: a snapshot still waiting
+        // from before it put the crew back into its truck (#124).
+        if (Replication.ApplyingRemote
+#if COOP_DEVTOOLS
+            && !DesyncDetector.DevOldEject
+#endif
+            ) Replication.LastRemoteMoveAt = UnityEngine.Time.realtimeSinceStartup;
         // If the eject was redirected, finish the job: the passenger the engine
         // just put down is a live, registered actor now, so an ordinary forced
         // teleport can take it to the tile the partner used.
