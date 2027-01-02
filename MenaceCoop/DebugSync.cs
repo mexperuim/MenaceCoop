@@ -431,6 +431,44 @@ internal static class DebugSync
     }
 #endif
 
+#if COOP_DEVTOOLS
+    // "rehost": in round 3 the HOST stops hosting in the middle of the battle and hosts again
+    // 12 s later; the clients come back into the running battle.
+    private static int _rehostStep;
+    private static float _rehostAt, _guestLostAt;
+    private static bool _guestWasIn;
+    private static void Rehost(TacticalManager tm)
+    {
+        if (tm == null) return;
+        float now = Time.realtimeSinceStartup;
+        if (Plugin.Mode == CoopMode.Guest)
+        {
+            if (CoopNet.Connected) { _guestWasIn = true; _guestLostAt = 0f; return; }
+            if (!_guestWasIn || CoopNet.Mode != CoopMode.Off) return;
+            if (_guestLostAt <= 0f) { _guestLostAt = now; return; }
+            if (now - _guestLostAt < 15f + 3f * Peers.LocalSeat) return;
+            _guestLostAt = 0f;
+            Plugin.Logger.LogWarning("[DEBUG] scenario rehost: guest joins again");
+            CoopNet.Start(CoopMode.Guest, Plugin.HostAddress.Value, Plugin.Port.Value);
+            return;
+        }
+        if (_rehostStep == 0)
+        {
+            if (CoopNet.Mode != CoopMode.Host || !CoopNet.Connected || Replication.SyncPauseActive || tm.GetRound() < 3 || !TurnControl.IsMyTurn) return;
+            _rehostStep = 1;
+            _rehostAt = now + 12f;
+            Plugin.Logger.LogWarning("[DEBUG] scenario rehost: the host STOPS hosting in the battle");
+            CoopNet.Stop();
+        }
+        else if (_rehostStep == 1 && now >= _rehostAt)
+        {
+            _rehostStep = 2;
+            Plugin.Logger.LogWarning("[DEBUG] scenario rehost: the host hosts again");
+            CoopNet.Start(CoopMode.Host, Plugin.HostAddress.Value, Plugin.Port.Value);
+        }
+    }
+#endif
+
     private static void GuestRejoin(TacticalManager tm)
     {
         if (tm == null) return;
@@ -1729,6 +1767,7 @@ internal static class DebugSync
             GuestRejoin(tm);
 #if COOP_DEVTOOLS
             OldBoard.DevTick(tm);
+            if (LocalOn && Has("rehost")) Rehost(tm);
 #endif
         if (LocalOn && Has("oci") && tm != null && CoopNet.Connected) OciScenario(tm);
         if (LocalOn && Has("wreck") && tm != null && CoopNet.Connected) WreckScenario(tm);
