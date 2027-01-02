@@ -315,6 +315,7 @@ internal static class PlayerReportTest
 #else
     internal static bool Old => false;
     internal static bool LetEndThrough => false;
+    internal static bool OldBar => false;
     internal static void NoteRelayedHit(Actor a) { }
 #endif
 }
