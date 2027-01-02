@@ -1,9 +1,18 @@
-﻿# MenaceCoop v5.6.5 (MelonLoader)
+﻿# MenaceCoop v5.6.6 (MelonLoader)
 
 Co-op for 2 to 4 players in MENACE (requires game v0.8.0 or later). One player hosts,
 the others join; the squads are split between you and you fight each mission together.
 
 **Make sure everyone is in the lobby before starting a mission.** See Known limitations.
+
+## What's new in v5.6.6
+Everyone in the session must update.
+- Added: The mod remembers who plays which squad leader. Adding or removing a leader, or leaving the briefing and coming back, keeps everybody's squads; only a new leader gets a player (the one with the fewest squads), and the host can change it as before. The host's PC keeps the list, so it is still there next time you play together. Your save is not touched.
+- Fixed: With three or four players, a player could end a unit's turn while it was another player's turn. The turn then went to a player who could not act, with an hourglass, until somebody else ended a unit. END TURN now only works when it is your turn.
+- Fixed: A joined player's vehicle that was disabled by an enemy hit could keep the turn for good: nobody could end it, and only hosting again helped.
+- Fixed: A player could be left on the mission select when the host opened the briefing, if they clicked at that moment.
+- Fixed: When a player joined or rejoined a running battle, cover that had appeared during the battle was missing on their PC ("MAPS DIFFER"). They now get the host's cover.
+- Fixed: The health bar of an enemy shot by another player could show the old value until you pointed at the enemy.
 
 ## What's new in v5.6.5
 Everyone in the session must update.

@@ -2824,6 +2824,7 @@ internal static class DesyncDetector
             int after = actor.GetHitpoints();
             if (after != before)
             {
+                Replication.RedrawHealthBar(actor);
                 if (name != null)
                     Plugin.Logger.LogInfo($"[DESYNC]   UNIT HP total stale '{name}' at ({x},{y}): {before} -> {after} (elements already agreed)");
                 fixes++;

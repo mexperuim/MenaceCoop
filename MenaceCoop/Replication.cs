@@ -2002,6 +2002,23 @@ internal static class Replication
         _partnerEndAt = UnityEngine.Time.realtimeSinceStartup;
     }
 
+    // A PLAYER CAN GET THE TURN WHILE THEIR PC STILL WAITS FOR THE ENEMY (player report
+    // 2027-01-02, 3 players). Ending a unit moves that player's engine to the AI, and our own
+    // next end brings it back. With three players the turn can reach the same player again
+    // before we have ended anything: theirs, an hourglass, and squads they cannot move (65 s,
+    // until another player ended a squad). So remember who ended a unit since our engine last
+    // left an AI faction; when the turn goes to one of them, say that we stay on the players.
+    private static readonly System.Collections.Generic.HashSet<int> _endedSinceAi = new();
+    internal static void NoteSeatEndedUnit(int seat)
+    {
+        if (CoopNet.Mode == CoopMode.Host) _endedSinceAi.Add(seat);
+    }
+    internal static void NoteControlGiven(int seat)
+    {
+        if (CoopNet.Mode == CoopMode.Host && _endedSinceAi.Contains(seat)) _partnerEndAt = UnityEngine.Time.realtimeSinceStartup;
+    }
+    internal static void NoteHostLeftAi() => _endedSinceAi.Clear();
+
     private static void HostSayIfStayingOnPlayers()
     {
         if (_partnerEndAt < 0f || CoopNet.Mode != CoopMode.Host || !CoopNet.Connected || !Ownership.Active) return;
@@ -2016,9 +2033,13 @@ internal static class Replication
             if (!tm.IsPlayerTurn()) return;                 // the engine went to the AI: the guest's wait is real
             CountPlayerUnitsLeft(tm, out int mine, out int theirs);
             if (theirs == 0) return;                        // round is ending
-            if (mine > 0 && !passed) return;                // our next end pairs with it
+            bool holderWaits = _endedSinceAi.Contains(TurnControl.Holder) && !PlayerReportTest.Old;
+            if (mine > 0 && !passed && !holderWaits) return; // our next end pairs with it
             CoopNet.Send(new CoopMsg { T = "hoststay", Prm = tm.GetRound() });
-            Plugin.Logger.LogInfo(passed
+            _endedSinceAi.Clear();
+            Plugin.Logger.LogInfo(mine > 0 && !passed
+                ? $"[SYNC] Player {TurnControl.Holder + 1} has the turn but their engine waits for the enemy, and ours stays on the players (round {tm.GetRound()}, {theirs} of theirs to move) -- told the guest"
+                : passed
                 ? $"[SYNC] Host passed the turn without ending a unit, so our engine stays on the players (round {tm.GetRound()}, {theirs} of theirs to move) -- told the guest"
                 : $"[SYNC] Partner ended a unit; we have none left, so our engine stays on the players (round {tm.GetRound()}, {theirs} of theirs to move) -- told the guest");
         }
@@ -2753,6 +2774,19 @@ internal static class Replication
         if (actor == null) return;
         if (_turnEndDispatched.Count > 4000) _turnEndDispatched.Clear();
         _turnEndDispatched.Add((actor.Pointer, CurrentRound()));
+    }
+
+    // THE BAR OVER A UNIT IS DRAWN FROM AN EVENT, not from its hitpoints (player report
+    // 2027-01-02: bars stayed full until the mouse was over the unit). The engine raises it at
+    // the end of Actor.OnDamageReceived, with 1000 ms; a relayed hit writes the hitpoints
+    // without that call, so the other PCs kept the old bar.
+    internal static void RedrawHealthBar(Actor actor)
+    {
+        if (actor == null) return;
+        PlayerReportTest.NoteRelayedHit(actor);
+        if (PlayerReportTest.OldBar) return;
+        try { TacticalManager.Get()?.InvokeOnHitpointsChanged(actor, actor.GetHitpointsPct(), 1000); }
+        catch (Exception e) { Plugin.Logger.LogWarning($"[SYNC] health bar not redrawn: {e.GetType().Name}: {e.Message}"); }
     }
 
     internal static void EnsureTurnEnded(Actor actor, string why)
@@ -3591,6 +3625,14 @@ internal static class Replication
                 TerrainCheck.OnRemote(m.Data, m.Prm);
                 break;
 
+            case "tcovreq":
+                TerrainCheck.HostSendCover(m.From, m.Data);
+                break;
+
+            case "tcov":
+                TerrainCheck.TakeCover(m.Data);
+                break;
+
             case BleedOutSync.Msg:
                 BleedOutSync.HandleRemote(m);
                 break;
@@ -4030,6 +4072,7 @@ internal static class Replication
                     // the ONLY damage the receiving machine applies, so without
                     // this the partner's hits never moved the unit's health bar.
                     try { actor.UpdateHitpoints(); } catch { }
+                    RedrawHealthBar(actor);
                     if (nw == 0) MarkDeadIfNoLivingElements(actor);
                     Plugin.Logger.LogInfo($"[SYNC] Applied element damage {m.Seed}: actor@({m.AX},{m.AY}) el{m.Prm} {cur} -> {nw}");
                 }
@@ -4093,6 +4136,7 @@ internal static class Replication
                 {
                     KillElementLikeEngine(el, m, 0);
                     try { actor.UpdateHitpoints(); } catch { }   // keep the unit total (health bar) live
+                    RedrawHealthBar(actor);
                     MarkDeadIfNoLivingElements(actor);
                     Plugin.Logger.LogInfo($"[SYNC] Applied element death: actor@({m.AX},{m.AY}) el{m.Prm}");
                 }
@@ -5564,6 +5608,7 @@ internal static class ReplicationPatches
     [HarmonyPrefix]
     private static bool HoldSkipWhenBlocked(Actor __instance)
     {
+        if (EffectSync.AddingOwnEffect) return true;   // not an order: the effect ends the turn
         if (!Replication.ActionBlockedByLock()) return true;
         TurnTrace.Refused("end turn (skip)", __instance);
         return false;
@@ -5583,6 +5628,13 @@ internal static class ReplicationPatches
             if (CoopNet.Connected && !Replication.ApplyingRemote && __instance != null
                 && Ownership.Active && Ownership.IsKnownPlayerUnit(__instance) && !Ownership.IsLocal(__instance))
             {
+                // Our own effect ends its turn. Not InSkipTurn: that would send a "done" for a
+                // unit that is not ours; the other PCs run this same skip with the effect.
+                if (EffectSync.AddingOwnEffect)
+                {
+                    Plugin.Logger.LogInfo($"[EFX] The effect ends the turn of partner's '{DesyncDetector.TemplateNameOf(__instance)}' here too");
+                    return true;
+                }
                 Plugin.Logger.LogWarning($"[OWN] Refused local SkipTurn on partner's '{DesyncDetector.TemplateNameOf(__instance)}' -- caller:\n{Environment.StackTrace}");
                 return false;
             }
@@ -5603,6 +5655,7 @@ internal static class ReplicationPatches
         if (!CoopNet.Connected) return true;
         if (!_turnDone) return true;                              // resets always pass
         if (Replication.ApplyingRemote) return true;              // partner's explicit done
+        if (EffectSync.AddingOwnEffect) return true;              // an effect we decided ends it on every PC
 
         // OWNERSHIP: ending YOUR turn must not end your PARTNER'S units.
         // The engine's end-turn finishes every unit of the player faction, so
@@ -6201,7 +6254,19 @@ internal static class ReplicationPatches
 
     [HarmonyPatch(typeof(TacticalState), nameof(TacticalState.EndTurn))]
     [HarmonyPrefix]
-    private static bool HoldBlockEndTurn() => !BlockedByHold("end turn");
+    private static bool HoldBlockEndTurn()
+    {
+        if (BlockedByHold("end turn")) return false;
+        // END TURN WAS THE ONE ORDER NOBODY HELD OUTSIDE YOUR OWN TURN (player report
+        // 2027-01-02): a move and a skill were refused, but the End Turn key ended a squad
+        // while another player had the turn. Left open when the player who has the turn has
+        // nothing left to move, so it can never be the reason a battle stands still.
+        if (Replication.ApplyingRemote || !CoopNet.Connected || PlayerReportTest.LetEndThrough) return true;
+        if (!TurnControl.Active || TurnControl.IsMyTurn || !TurnControl.HolderCanStillAct(TacticalManager.Get())) return true;
+        CoopNet.Status = TurnControl.StatusText;
+        TurnTrace.Refused("end turn", null);
+        return false;
+    }
 
     [HarmonyPatch(typeof(UITactical), nameof(UITactical.EndTurnAll))]
     [HarmonyPrefix]
@@ -6441,6 +6506,7 @@ internal static class ReplicationPatches
         // guest that is still behind can apply it when it gets there instead of
         // to whatever faction it happens to be on (see OnRemoteFactionAdvance).
         CoopNet.Send(new CoopMsg { T = "aiadvance", Prm = __instance.GetRound(), MoveFlags = _factionBefore, Seed = _roundBefore });
+        Replication.NoteHostLeftAi();   // every client follows this one back to the players
         Plugin.Logger.LogInfo($"[SYNC] Host left AI faction {_factionBefore} -> {now} (round {__instance.GetRound()}); telling guest to advance");
     }
 

@@ -520,6 +520,7 @@ internal static class Ownership
 #if COOP_DEVTOOLS
                 // Scenario "vehmark": the tank it spawns is the first client's.
                 if (DebugSync.Has("vehmark") && DesyncDetector.TemplateNameOf(a) == "player_vehicle.cveh_heavy_tank") _owner[ptr] = 1;
+                if (PlayerReportTest.SeatOfTank(a) is int tankSeat and >= 0) _owner[ptr] = tankSeat;
 #endif
                 _adopted++;
                 Plugin.Logger.LogInfo(

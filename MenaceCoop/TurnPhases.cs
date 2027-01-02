@@ -357,9 +357,18 @@ internal static class TurnControl
 
     // HOST ONLY: a player unit finished, so the other human gets the next
     // activation -- provided they have someone to move.
-    internal static void OnPlayerUnitFinished(TacticalManager tm)
+    internal static void OnPlayerUnitFinished(TacticalManager tm, Actor finished)
     {
         if (!Enabled || CoopNet.Mode != CoopMode.Host || !CoopNet.Connected) return;
+        // ONLY THE HOLDER'S OWN UNIT ENDS THE HOLDER'S ACTIVATION (player report
+        // 2027-01-02, 3 players): player 3 ended a squad while player 2 had the turn, and
+        // that took the turn off player 2 before they had moved anybody.
+        int owner = Ownership.OwnerOf(finished);
+        if (owner != _holder && HasUnitsLeftFor(tm, _holder) && !PlayerReportTest.Old)
+        {
+            Plugin.Logger.LogInfo($"[TURN] A unit of Player {owner + 1} finished out of turn -- Player {_holder + 1} keeps the turn");
+            return;
+        }
         int next = NextWithUnits(tm);
         if (next >= 0) PassControl("activation finished", next);
     }
@@ -507,6 +516,7 @@ internal static class TurnControl
         _holder = to;
         _controlHeldSince = UnityEngine.Time.realtimeSinceStartup;
         Broadcast();
+        Replication.NoteControlGiven(to);
         Plugin.Logger.LogInfo($"[TURN] Control -> Player {_holder + 1} ({why})");
         CoopRunner.ShowPhaseChange(StatusText);
     }
@@ -566,9 +576,10 @@ internal static class TurnControlPatches
         try
         {
             var tm = TacticalManager.Get();
-            if (tm == null || !tm.IsPlayerTurn()) return;
-            if (!Ownership.Active || !Ownership.IsKnownPlayerUnit(__instance)) return;
-            TurnControl.OnPlayerUnitFinished(tm);
+            if (tm == null || !Ownership.Active || !Ownership.IsKnownPlayerUnit(__instance)) return;
+            if (!Ownership.IsLocal(__instance)) Replication.NoteSeatEndedUnit(Ownership.OwnerOf(__instance));
+            if (!tm.IsPlayerTurn()) return;
+            TurnControl.OnPlayerUnitFinished(tm, __instance);
         }
         catch (Exception e) { Plugin.Logger.LogWarning($"[TURN] control handover failed: {e.Message}"); }
     }

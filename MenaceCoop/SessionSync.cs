@@ -844,6 +844,7 @@ internal static class SessionSync
 
     internal static void OnHostMissionLaunch(int idx, int seed)
     {
+        CoopRunner.FlushAssignments();
         _hostMissionIdx = idx;
         _hostMissionSeed = seed;
         SnapshotSaves();
@@ -1175,17 +1176,31 @@ internal static class SessionSync
         _queuedPrepIdx = -1;
         SetHostSeed(target, seed);
         _expectViewer = true;
-        if (MissionPrepUIScreen.TryOpen(target))
+        bool opened;
+        OpeningForHost = !SquadMemoryTest.ClickWhileOpening();
+        try { opened = MissionPrepUIScreen.TryOpen(target); }
+        finally { OpeningForHost = false; }
+        if (opened)
         {
             CoopNet.Status = "Viewing host's mission planning...";
             Plugin.Logger.LogInfo($"[PREP] Mirroring host planning (mission idx={idx})");
         }
         else
         {
+            // Keep the request: it is tried again every second until it opens, the host
+            // leaves the briefing, or it expires. Dropping it left the player behind on the
+            // mission select screen until the host went out and in again.
             _expectViewer = false;
-            CoopRunner.SetSyncBlocker(false); // couldn't open -- don't leave the guest stuck behind a pause
+            _queuedPrepIdx = idx;
+            Plugin.Logger.LogWarning($"[PREP] The planning screen did not open (mission idx={idx}) -- trying again");
         }
     }
+
+    // True while WE open the briefing because the host did (player report 2027-01-02: one
+    // player left behind on mission select, twice). The gate on the guest's own "plan
+    // mission" goes by recent input, and a player who was just clicking had their mirror
+    // refused as if they had pressed the button themselves.
+    internal static bool OpeningForHost;
 
     internal static void HandlePrepClose(CoopMsg m)
     {

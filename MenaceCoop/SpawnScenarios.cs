@@ -85,7 +85,7 @@ internal static class SpawnScenarios
         return null;
     }
 
-    private static bool SpawnNear(Actor who, string template, int min, int max, string tag)
+    internal static bool SpawnNear(Actor who, string template, int min, int max, string tag)
     {
         var p = Pos(who);
         if (p == null) return false;
@@ -197,6 +197,9 @@ internal static class SpawnScenarios
     {
         get
         {
+#if COOP_DEVTOOLS
+            if (PlayerReportTest.Holds) return true;
+#endif
             if (DebugSync.Has("rotate") && CoopNet.Mode == CoopMode.Host && TurnControl.IsMyTurn
                 && !(_rotStep >= 4 && _rotRound == (TacticalManager.Get()?.GetRound() ?? 0)))
                 return (TacticalManager.Get()?.GetRound() ?? 0) is 2 or 3;
@@ -270,7 +273,7 @@ internal static class SpawnScenarios
         _strafeAt = now + 8f;
     }
 
-    private static Il2CppSystem.Collections.Generic.List<Tile> PickTiles(Menace.Tactical.Skills.Skill skill, Tile from, Tile first, out Menace.States.SelectAoETilesAction pick)
+    internal static Il2CppSystem.Collections.Generic.List<Tile> PickTiles(Menace.Tactical.Skills.Skill skill, Tile from, Tile first, out Menace.States.SelectAoETilesAction pick)
     {
         pick = new Menace.States.SelectAoETilesAction(skill, from, first);
         var tiles = new Il2CppSystem.Collections.Generic.List<Tile>();

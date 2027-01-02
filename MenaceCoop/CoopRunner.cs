@@ -1407,10 +1407,28 @@ public class CoopRunner : MonoBehaviour
     private static ScrollView _panelScroll;   // the panel's main scroll area
     private static readonly List<Button> _assignButtons = new();
     private static int[] _slotSeats = new int[0];
+    private static string[] _slotLeaders = new string[0];
     private static int _assignCount = -1;
     private static string _assignSeatsKey = "";
     private static float _assignRefreshAt;
     private static Label _spectatorLabel;
+
+    // The host starts the mission: a leader added in the last second counts too.
+    internal static void FlushAssignments()
+    {
+        _assignRefreshAt = 0f;
+        try { UpdateAssignments(); } catch (Exception e) { Plugin.Logger.LogWarning($"[OWN] Last squad picks not read: {e.Message}"); }
+    }
+
+#if COOP_DEVTOOLS
+    internal static string DevPicks()
+    {
+        var l = new List<string>();
+        for (int i = 0; i < _slotLeaders.Length && i < _slotSeats.Length; i++) l.Add($"{_slotLeaders[i]}=P{_slotSeats[i] + 1}");
+        return string.Join(" ", l);
+    }
+    internal static void DevPick(int slot) => ToggleAssignment(slot);
+#endif
 
     private static void UpdateAssignments()
     {
@@ -1458,15 +1476,20 @@ public class CoopRunner : MonoBehaviour
         // MakePanelScrollable ran) it was squeezed to nothing and the rows overlapped.
         if (_assignSection.parent == null) (_panelScroll ?? (VisualElement)_container).Add(_assignSection);
 
-        // The host re-defaults when the roster OR the set of players changes (a
-        // player joining during planning must get a squad without a click).
-        string seatsKey = string.Join(",", Peers.SessionSeats());
-        if (entities.Count != _assignCount || (hostSide && seatsKey != _assignSeatsKey))
+        // Worked out again when the squads change (WHICH ones, not how many: one leader
+        // swapped for another kept the old rows) or the players do (one who joins during
+        // planning must get a squad without a click). Earlier picks stay: SquadMemory.
+        string seatsKey = string.Join(",", System.Linq.Enumerable.Select(Peers.SessionSeats(), s => s + ":" + Peers.NameOf(s)));
+        var leaders = new List<BaseUnitLeader>();
+        for (int i = 0; i < entities.Count; i++) { BaseUnitLeader l = null; try { l = entities[i]?.GetUnitLeader(); } catch { } leaders.Add(l); }
+        var ids = SquadMemory.Ids(leaders);
+        if (entities.Count != _assignCount || !System.Linq.Enumerable.SequenceEqual(ids, _slotLeaders) || (hostSide && seatsKey != _assignSeatsKey))
         {
             _assignCount = entities.Count;
             _assignSeatsKey = seatsKey;
-            if (hostSide || _slotSeats.Length != entities.Count)
-                _slotSeats = Ownership.DefaultSeats(entities.Count);
+            _slotLeaders = ids;
+            if (hostSide) _slotSeats = SquadMemory.SeatsFor(ids);
+            else if (_slotSeats.Length != entities.Count) _slotSeats = Ownership.DefaultSeats(entities.Count);
             if (hostSide) PushAssignment();
             RebuildAssignRows(entities, hostSide);
         }
@@ -1538,6 +1561,7 @@ public class CoopRunner : MonoBehaviour
         var order = Peers.SessionSeats();
         int at = order.IndexOf(_slotSeats[slot]);
         _slotSeats[slot] = order[(at + 1) % order.Count];
+        if (slot < _slotLeaders.Length) SquadMemory.Picked(_slotLeaders[slot], _slotSeats[slot]);
         RefreshAssignVisuals();
         PushAssignment();
     }

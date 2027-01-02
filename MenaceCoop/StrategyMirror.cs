@@ -1143,6 +1143,7 @@ internal static class StrategyMirrorPatches
     [HarmonyPrefix]
     private static bool GatePlanMission(ref bool __result)
     {
+        if (SessionSync.OpeningForHost || SessionSync.AutoLaunchPending) return true;   // the host's, not a click
         if (!StrategyMirror.BlockGuestTransaction("mission planning",
                 "BLOCKED -- the host plans the mission; you'll follow into planning")) return true;
         __result = false;

@@ -1694,6 +1694,7 @@ internal static class DebugSync
         if (LocalOn && Has("destroyobj") && tm != null && CoopNet.Connected) SpawnScenarios.DestroyObjectives(tm);
 #if COOP_DEVTOOLS
         if (LocalOn && Has("crush") && tm != null) SpawnScenarios.CrushFeatures(tm);
+        PlayerReportTest.Tick(tm);
 #endif
         if (LocalOn && tm != null) SpawnScenarios.Tick(tm);
         if (LocalOn && Has("defect") && tm != null && CoopNet.Connected && CoopNet.Mode != CoopMode.Host) DefectScenario(tm);
